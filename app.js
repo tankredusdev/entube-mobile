@@ -185,7 +185,7 @@ function appairage(message) {
     try {
       const { demande } = await api('/api/v1/appairage', { methode: 'POST', corps: { code, nom: champ.value } })
       // Le code ne sert qu'une fois : il quitte l'adresse.
-      history.replaceState(null, '', '/')
+      history.replaceState(null, '', location.pathname)
       info.textContent = T('appairage.attente')
       for (let k = 0; k < 200; k++) {
         await new Promise((ok) => setTimeout(ok, 1500))
