@@ -25,12 +25,18 @@
   let lien = null
   let chemin = null
   let pcConnu = lire()
+  // « https://relais.exemple. » → « https://relais.exemple » : le point final d'un nom complet gêne Safari.
+  const sansPoint = (r) => (typeof r === 'string' ? r.replace(/^(https?:\/\/[^/:]+)\.(?=[:/]|$)/, '$1') : r)
+  // L'adresse du PC sur le réseau de la maison : seulement http(s) vers une adresse privée.
+  const localPropre = (l) => (typeof l === 'string' && /^https?:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)[0-9.]+(:\d{1,5})?\/$/.test(l) ? l : null)
   const noter = (ancre) => {
     const p = (ancre.match(/[#&]p=([0-9a-f]{64})/) || [])[1]
     const r = (ancre.match(/[#&]r=([^&]+)/) || [])[1]
+    const l = (ancre.match(/[#&]l=([^&]+)/) || [])[1]
     if (!p) return
     const autre = !pcConnu || pcConnu.noeud !== p
-    pcConnu = { noeud: p, relais: r ? decodeURIComponent(r) : (autre ? null : pcConnu.relais) }
+    pcConnu = { ...(autre ? {} : pcConnu), noeud: p, relais: sansPoint(r ? decodeURIComponent(r) : (autre ? null : pcConnu.relais)) }
+    if (l) pcConnu.local = localPropre(decodeURIComponent(l))
     garder(pcConnu)
     if (autre && pc) { try { pc.close() } catch (e) { /* déjà */ } pc = null; lien = null }
   }
@@ -50,6 +56,10 @@
   const abonnes = new Set()
   const prevenir = () => abonnes.forEach((f) => { try { f() } catch (e) { /* rien */ } })
 
+  let etape = null
+  const ecouteurs = new Set()
+  const passer = (e) => { etape = e; ecouteurs.forEach((f) => { try { f(e) } catch (x) { /* rien */ } }) }
+
   const attendre = (p, ms, message) => Promise.race([p, new Promise((_, non) => setTimeout(() => non(new Error(message)), ms))])
 
   async function relier() {
@@ -63,15 +73,16 @@
       if (conn.iceGatheringState === 'complete') return ok()
       conn.addEventListener('icegatheringstatechange', () => { if (conn.iceGatheringState === 'complete') ok() })
     }), 3000, '').catch(() => null)
+    passer('relais')
     const m = await wasm()
     const message = JSON.stringify({ v: 1, offre: conn.localDescription.sdp })
-    const relais = [pcConnu.relais, ...m.relais_connus()].filter((x, i, l) => x && l.indexOf(x) === i)
+    const relais = [pcConnu.relais, ...m.relais_connus()].map(sansPoint).filter((x, i, l) => x && l.indexOf(x) === i)
     let reponse = null
     let erreur = null
     for (const [k, r] of relais.entries()) {
       // Le relais connu du PC n'a rien donné : EnTube est peut-être fermé. Le Veilleur est prévenu
       // tout de suite (en parallèle), sans attendre les autres relais.
-      if (k === 1) reveiller(m)
+      if (k === 1) { reveiller(m); if (pcConnu.veilleur) passer('reveil') }
       try {
         const rep = JSON.parse(await attendre(m.signaler(pcConnu.noeud, r, message), k === 0 ? 8000 : 5000, 'Relais muet.'))
         if (rep.reponse) {
@@ -86,8 +97,10 @@
     if (!reponse) {
       conn.close()
       reveiller(m)
-      throw new TypeError((erreur && erreur.message) || 'PC injoignable.')
+      passer('echec')
+      throw new TypeError(texte('porte.echecRelais', 'Le PC ne répond pas à la mise en relation (EnTube fermé, ou sans Internet).'))
     }
+    passer('liaison')
     await conn.setRemoteDescription({ type: 'answer', sdp: reponse })
     await attendre(new Promise((ok, non) => {
       if (veille.readyState === 'open') return ok()
@@ -95,7 +108,8 @@
       conn.addEventListener('connectionstatechange', () => { if (conn.connectionState === 'failed') non(new Error('')) })
     }), 15000, '').catch(() => {
       conn.close()
-      throw new TypeError('Aucun chemin direct vers le PC.')
+      passer('echec')
+      throw new TypeError(texte('porte.echecLiaison', 'Le PC a répondu, mais la liaison directe ne passe pas (pare-feu ou réseau).'))
     })
     conn.addEventListener('connectionstatechange', () => {
       if (['failed', 'closed', 'disconnected'].includes(conn.connectionState) && pc === conn) {
@@ -109,6 +123,7 @@
     pc = conn
     chemin = null
     reveil = null
+    passer('relie')
     prevenir()
     // Ce que le PC dit de lui (relais actuel, Veilleur) : gardé pour la prochaine fois.
     setTimeout(majDuPc, 0)
@@ -142,7 +157,7 @@
     reveilEnCours = true
     reveilA = Date.now()
     try {
-      const relais = [v.relais, ...m.relais_connus()].filter((x, i, l) => x && l.indexOf(x) === i)
+      const relais = [v.relais, ...m.relais_connus()].map(sansPoint).filter((x, i, l) => x && l.indexOf(x) === i)
       for (const r of relais) {
         try {
           const rep = JSON.parse(await attendre(m.signaler(v.noeud, r, JSON.stringify({ v: 1, reveil: j })), 12000, ''))
@@ -259,6 +274,11 @@
     if (j && Array.isArray(j.soustitres)) for (const s of j.soustitres) if (s && typeof s.url === 'string' && s.url.startsWith('/api/v1/')) s.url = TUNNEL + s.url
     return j
   }
+  // Un texte de l'interface, avant que l'application ait les siens (repli en français).
+  const texte = (k, defaut) => {
+    const t = textesGardes() || {}
+    return (t.textes && t.textes['ui.mobile.' + k]) || (textesPublies && (textesPublies.fr || {})['ui.mobile.' + k]) || defaut
+  }
   const textesGardes = () => { try { return JSON.parse(localStorage.getItem(CLE_TEXTES) || 'null') } catch (e) { return null } }
   let textesPublies = null
   const textesDeLaPage = async () => {
@@ -277,15 +297,12 @@
     const cible = cibleDe(u)
     // Les textes : ceux du PC, gardés ; sans lui, ceux publiés avec la page.
     if (cible === '/api/v1/textes') {
-      try {
-        const r = await requete('GET', cible, entetes, null)
-        const j = await new Response(r.corps).json()
-        try { localStorage.setItem(CLE_TEXTES, JSON.stringify(j)) } catch (e) { /* plein */ }
-        return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      } catch (e) {
-        const j = textesGardes() || await textesDeLaPage()
-        return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      }
+      const j = textesGardes() || await textesDeLaPage()
+      // Ceux du PC (sa langue, ses textes à jour), pour la prochaine fois — sans faire attendre l'écran.
+      if (pcConnu) requete('GET', cible, entetes, null).then((r) => new Response(r.corps).json()).then((x) => {
+        try { localStorage.setItem(CLE_TEXTES, JSON.stringify(x)) } catch (e) { /* plein */ }
+      }).catch(() => null)
+      return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }
     // Le cookie d'association n'existe pas ici : le jeton gardé par la page suffit.
     if (cible === '/api/v1/reprendre' || cible === '/api/v1/garder') return new Response('{}', { status: cible === '/api/v1/garder' ? 200 : 401, headers: { 'Content-Type': 'application/json' } })
@@ -394,6 +411,11 @@
     chemin: quelChemin,
     /** Le Veilleur a ouvert EnTube (« lance ») ou refusé (« refuse ») ; `null` sinon. */
     reveil: () => reveil,
+    /** L'étape de la liaison : « relais », « reveil », « liaison », « relie », « echec » ou `null`. */
+    etape: () => etape,
+    surEtape: (f) => { ecouteurs.add(f); return () => ecouteurs.delete(f) },
+    /** L'adresse du PC sur le réseau de la maison (donnée par le QR), ou `null`. */
+    local: () => (pcConnu && pcConnu.local) || null,
     /** Relié au PC en ce moment. */
     relie: () => !!(pc && pc.connectionState === 'connected'),
     /** Rappelé quand la liaison s'ouvre ou se perd. */

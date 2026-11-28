@@ -256,3 +256,10 @@ a.bouton { text-decoration: none; display: inline-block; }
   .lecteur__bas { max-width: none; width: 100%; }
   .lecteur__bas .commandes { margin-block: 4px; }
 }
+
+/* Les hubs (§ 19.11) : une bannière sobre (l'image du hub quand il en a une), la pastille des nouveautés. */
+.hub-banniere { height: 96px; margin: 0 -16px 8px; background: linear-gradient(135deg, var(--accent) 0%, var(--surface-2) 100%); overflow: hidden; }
+.hub-banniere img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pastille { margin-left: auto; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; background: var(--accent); color: var(--accent-texte); font-size: 0.8rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.texte-long { white-space: pre-line; overflow-wrap: anywhere; }
+.champ--petit { width: auto; min-width: 9em; flex: none; }

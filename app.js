@@ -47,6 +47,8 @@ const el = (tag, attrs, ...enfants) => {
   for (const x of enfants.flat()) if (x !== null && x !== undefined && x !== false) e.append(x instanceof Node ? x : document.createTextNode(String(x)))
   return e
 }
+/** Remplace le contenu de `c` ; un `null`, `undefined` ou `false` passé est ignoré (et ne s'affiche pas « null »). */
+const remplir = (c, ...enfants) => c.replaceChildren(...enfants.flat().filter((x) => x !== null && x !== undefined && x !== false))
 const ICONES = {
   ecouter: 'M12 3a9 9 0 0 0-9 9v5a3 3 0 0 0 3 3h2v-7H5v-1a7 7 0 0 1 14 0v1h-3v7h2a3 3 0 0 0 3-3v-5a9 9 0 0 0-9-9z',
   bibliotheque: 'M4 4h4v16H4zM10 4h4v16h-4zM16 5l4 1-3 14-4-1z',
@@ -103,7 +105,9 @@ async function api(chemin, options) {
     r = await fetch(chemin, { method: o.methode || 'GET', headers: entetes, body: o.corps === undefined ? undefined : JSON.stringify(o.corps), cache: 'no-store' })
   } catch (e) {
     etat(T('injoignable'), false)
-    throw new Error(T('injoignable'))
+    const x = new Error(window.EntubePorte && e && e.message && !/fetch|network|load failed/i.test(e.message) ? e.message : T('injoignable'))
+    x.reseau = true
+    throw x
   }
   if (r.status === 401) throw new NonAutorise()
   const j = await r.json().catch(() => ({}))
@@ -123,7 +127,7 @@ function oublierLocalement(message) {
 // Le PC injoignable : le message, et « Réessayer » qui relance la page ou l'onglet ouvert (§ 19.12).
 const erreurVue = (e, ou) => {
   if (e instanceof NonAutorise) return oublierLocalement(T('appairage.retire'))
-  const injoignable = e.message === T('injoignable')
+  const injoignable = e.reseau || e.message === T('injoignable')
   ou.append(el('div', { class: 'note' }, el('p', { texte: e.message }),
     injoignable ? el('button', { class: 'bouton bouton--doux', onclick: () => (pile.length ? montrerPage() : afficher(vueCourante)), texte: T('reessayer') }) : null))
 }
@@ -179,6 +183,9 @@ function appairage(message) {
   }
   const champ = el('input', { class: 'champ', id: 'nom', maxlength: '60', value: nomParDefaut(), autocomplete: 'off' })
   const info = el('p', { class: 'discret', role: 'status' })
+  const local = window.EntubePorte && window.EntubePorte.local && window.EntubePorte.local()
+  const parLocal = local && /^[0-9a-f]{32}$/.test(code) ? el('p', { class: 'discret' }, el('a', { href: local + '#a=' + code, texte: T('porte.local') }), ' — ', T('porte.localAide')) : null
+  const finEtape = window.EntubePorte && window.EntubePorte.surEtape ? window.EntubePorte.surEtape((e) => { if (bouton.disabled && ['relais', 'reveil', 'liaison'].includes(e)) info.textContent = T('porte.etape.' + e) }) : null
   const bouton = el('button', { class: 'bouton bouton--plein', texte: T('appairage.associer') })
   bouton.addEventListener('click', async () => {
     bouton.disabled = true
@@ -202,9 +209,13 @@ function appairage(message) {
     } catch (e) {
       info.textContent = e.message
       bouton.disabled = false
+    } finally {
+      if (finEtape) finEtape()
     }
   })
   vue.append(el('label', { for: 'nom', class: 'discret', texte: T('appairage.nom') }), champ, el('p', {}, bouton), info)
+  // À la maison, l'association peut aussi se faire par le réseau local, sans passer par Internet.
+  if (parLocal) vue.append(parLocal)
 }
 
 // ── Flux d'état (SSE), avec reprise ───────────────────────────────────
@@ -297,15 +308,21 @@ const tuileAlbum = (a) => el('button', { class: 'tuile', onclick: () => ouvrirAl
 // ── Écoute hors connexion (cahier v1.8 § 19.9) ─────────────────────────
 // Les fichiers d'origine, copiés tels quels (aucune conversion), avec titre, artiste, album et pochette,
 // rangés dans le stockage de l'application (IndexedDB). Le fichier du PC n'est jamais touché. Un fichier
-// incomplet n'est jamais gardé. Un téléphone retiré sur le PC perd ses copies à la reconnexion suivante.
-const HL = { bd: null, liste: [], encours: new Map(), erreur: '', maj: null }
-// Au-delà, une application web sur iPhone ne tient pas un fichier de façon sûre (mémoire, quota).
-const TAILLE_MAX_HL = 1.5 * 1024 * 1024 * 1024
+// incomplet n'est jamais présenté comme jouable. Un téléphone retiré sur le PC perd ses copies à la
+// reconnexion suivante.
+// Le fichier arrive par morceaux de 32 Mo écrits au fur et à mesure (`morceaux`, clé `id#n`) : la mémoire
+// reste bornée quelle que soit sa taille (plus de limite à 1,5 Go), et un téléchargement coupé (réseau,
+// application fermée) reprend au dernier morceau écrit (`partiels`), par une demande de plage.
+const HL = { bd: null, liste: [], partiels: [], encours: new Map(), erreur: '', maj: null }
+const MORCEAU_HL = 32 * 1024 * 1024
 function bdHorsLigne() {
   if (!HL.bd) {
     HL.bd = new Promise((ok, ko) => {
-      const r = indexedDB.open('entube-hors-ligne', 1)
-      r.onupgradeneeded = () => { r.result.createObjectStore('elements', { keyPath: 'id' }); r.result.createObjectStore('fichiers') }
+      const r = indexedDB.open('entube-hors-ligne', 2)
+      r.onupgradeneeded = () => {
+        const bd = r.result
+        for (const [nom, o] of [['elements', { keyPath: 'id' }], ['fichiers'], ['morceaux'], ['partiels', { keyPath: 'id' }]]) if (!bd.objectStoreNames.contains(nom)) bd.createObjectStore(nom, o)
+      }
       r.onsuccess = () => ok(r.result)
       r.onerror = () => ko(r.error)
     })
@@ -324,10 +341,24 @@ async function txHL(magasins, mode, f) {
 }
 async function listeHorsLigne() {
   HL.liste = ((await txHL(['elements'], 'readonly', (t) => t.objectStore('elements').getAll()).catch(() => [])) || []).sort((a, b) => (a.artiste || '').localeCompare(b.artiste || '') || (a.album || '').localeCompare(b.album || '') || (a.piste || 0) - (b.piste || 0))
+  HL.partiels = (await txHL(['partiels'], 'readonly', (t) => t.objectStore('partiels').getAll()).catch(() => [])) || []
   return HL.liste
 }
-const fichierHorsLigne = (id) => txHL(['fichiers'], 'readonly', (t) => t.objectStore('fichiers').get(id)).catch(() => null)
-const supprimerHorsLigne = async (id) => { await txHL(['elements', 'fichiers'], 'readwrite', (t) => { t.objectStore('elements').delete(id); t.objectStore('fichiers').delete(id) }).catch(() => null); await listeHorsLigne() }
+/** La copie d'un titre : un seul fichier (avant le 28 nov.), ou ses morceaux mis bout à bout (sans les recopier). */
+async function fichierHorsLigne(id) {
+  const e = await txHL(['elements'], 'readonly', (t) => t.objectStore('elements').get(id)).catch(() => null)
+  if (!e) return null
+  if (!e.morceaux) return txHL(['fichiers'], 'readonly', (t) => t.objectStore('fichiers').get(id)).catch(() => null)
+  const l = await txHL(['morceaux'], 'readonly', (t) => t.objectStore('morceaux').getAll(IDBKeyRange.bound(id + '#', id + '#\uffff'))).catch(() => null)
+  if (!l || l.length !== e.morceaux) return null
+  const n = (b) => b.n
+  return new Blob(l.sort((a, b) => n(a) - n(b)).map((x) => x.blob), { type: e.type || 'application/octet-stream' })
+}
+const enleverMorceaux = (t, id) => t.objectStore('morceaux').delete(IDBKeyRange.bound(id + '#', id + '#\uffff'))
+const supprimerHorsLigne = async (id) => {
+  await txHL(['elements', 'fichiers', 'morceaux', 'partiels'], 'readwrite', (t) => { t.objectStore('elements').delete(id); t.objectStore('fichiers').delete(id); t.objectStore('partiels').delete(id); enleverMorceaux(t, id) }).catch(() => null)
+  await listeHorsLigne()
+}
 async function effacerHorsLigne() {
   try { (await bdHorsLigne()).close() } catch (e) { /* rien à fermer */ }
   HL.bd = null
@@ -345,51 +376,95 @@ async function dataUrlVignette(id) {
   if (!b) return null
   return new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => ok(null); f.readAsDataURL(b) })
 }
-/** Télécharge ces titres sur le téléphone, l'un après l'autre ; ceux déjà là sont passés. */
+/** Télécharge ces titres sur le téléphone, l'un après l'autre ; ceux déjà là sont passés, ceux commencés reprennent. */
 async function telechargerIci(titres) {
   await listeHorsLigne()
   HL.erreur = ''
   for (const x of titres) {
     if (HL.liste.some((e) => e.id === x.id) || HL.encours.has(x.id)) continue
-    HL.encours.set(x.id, { titre: x.titre, fait: 0, total: 0 })
+    const p = HL.partiels.find((e) => e.id === x.id)
+    HL.encours.set(x.id, { titre: x.titre, fait: p ? p.fait : 0, total: p ? p.total : 0, attente: true })
   }
   majHorsLigne()
   for (const x of titres) {
-    if (!HL.encours.has(x.id) || HL.encours.get(x.id).fait) continue
+    if (!HL.encours.has(x.id) || !HL.encours.get(x.id).attente) continue
     try {
-      const m = await api('/api/v1/media/' + encodeURIComponent(x.id), { methode: 'POST', corps: {} })
-      const rep = await fetch(m.url, { cache: 'no-store' })
-      if (!rep.ok) throw new Error(rep.statusText || String(rep.status))
-      const total = Number(rep.headers.get('content-length')) || 0
-      if (total > TAILLE_MAX_HL) throw new Error(T('horsLigne.tropGros', { taille: octets(total) }))
-      const flux = rep.body.getReader()
-      const morceaux = []
-      let fait = 0
-      for (;;) {
-        const { done, value } = await flux.read()
-        if (done) break
-        morceaux.push(value)
-        fait += value.length
-        HL.encours.set(x.id, { titre: x.titre, fait, total })
-        majHorsLigne()
-      }
-      // Jamais un fichier incomplet présenté comme jouable.
-      if (total && fait !== total) throw new Error(T('horsLigne.incomplet', { titre: x.titre || '—' }))
-      const blob = new Blob(morceaux, { type: rep.headers.get('content-type') || 'application/octet-stream' })
-      const image = x.vignette ? await dataUrlVignette(x.id) : null
-      await txHL(['elements', 'fichiers'], 'readwrite', (t) => {
-        t.objectStore('fichiers').put(blob, x.id)
-        t.objectStore('elements').put({ id: x.id, titre: x.titre || '', artiste: x.artiste || '', album: x.album || '', piste: x.piste || 0, duree: x.duree || 0, genre: m.genre || 'audio', taille: blob.size, image, le: Date.now() })
-      })
+      await telechargerUn(x)
     } catch (e) {
       if (e instanceof NonAutorise) return oublierLocalement(T('appairage.retire'))
-      HL.erreur = e && e.name === 'QuotaExceededError' ? T('horsLigne.plein') : (e.message || String(e))
+      const p = await txHL(['partiels'], 'readonly', (t) => t.objectStore('partiels').get(x.id)).catch(() => null)
+      HL.erreur = e && e.name === 'QuotaExceededError' ? T('horsLigne.plein') : e && e.plein ? e.message : p && p.fait ? T('horsLigne.interrompu', { titre: x.titre || '—' }) : (e.message || String(e))
     } finally {
       HL.encours.delete(x.id)
       await listeHorsLigne()
       majHorsLigne()
     }
   }
+}
+/** Un titre : depuis le début, ou depuis le dernier morceau écrit (demande de plage). */
+async function telechargerUn(x) {
+  let p = await txHL(['partiels'], 'readonly', (t) => t.objectStore('partiels').get(x.id)).catch(() => null)
+  const m = await api('/api/v1/media/' + encodeURIComponent(x.id), { methode: 'POST', corps: {} })
+  const rep = await fetch(m.url, { cache: 'no-store', headers: p && p.fait ? { Range: 'bytes=' + p.fait + '-' } : {} })
+  if (!rep.ok) throw new Error(rep.statusText || String(rep.status))
+  // Content-Range : « bytes 1000-1999/5000 ». Le PC rend-il bien la suite du même fichier ?
+  const plage = /^bytes (\d+)-\d+\/(\d+)$/.exec(rep.headers.get('content-range') || '')
+  const suite = p && p.fait && rep.status === 206 && plage && Number(plage[1]) === p.fait && Number(plage[2]) === p.total
+  if (!suite) {
+    // Pas de reprise possible (le fichier a changé sur le PC, ou pas de plage) : on repart de zéro.
+    if (p) await txHL(['morceaux', 'partiels'], 'readwrite', (t) => { enleverMorceaux(t, x.id); t.objectStore('partiels').delete(x.id) })
+    p = {
+      id: x.id, titre: x.titre || '', artiste: x.artiste || '', album: x.album || '', piste: x.piste || 0, duree: x.duree || 0, vignette: x.vignette || null,
+      genre: m.genre || 'audio', type: rep.headers.get('content-type') || 'application/octet-stream',
+      total: plage ? Number(plage[2]) : Number(rep.headers.get('content-length')) || 0, fait: 0, n: 0,
+    }
+  }
+  // La place d'abord : ce qui reste à recevoir doit tenir.
+  const place = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null
+  if (place && place.quota && p.total && place.quota - place.usage < p.total - p.fait) {
+    const e = new Error(T('horsLigne.placeManque', { taille: octets(p.total), libre: octets(Math.max(0, place.quota - place.usage)) }))
+    e.plein = true
+    throw e
+  }
+  if (!suite) await txHL(['partiels'], 'readwrite', (t) => t.objectStore('partiels').put(p))
+  const montrer = (fait) => { HL.encours.set(x.id, { titre: x.titre, fait, total: p.total }); majHorsLigne() }
+  montrer(p.fait)
+  // Un morceau écrit = sa trace dans `partiels`, dans la même transaction : jamais l'un sans l'autre.
+  const ecrire = async (bouts) => {
+    const blob = new Blob(bouts)
+    const k = p.n
+    const q = { ...p, n: k + 1, fait: p.fait + blob.size }
+    await txHL(['morceaux', 'partiels'], 'readwrite', (t) => { t.objectStore('morceaux').put({ n: k, blob }, x.id + '#' + String(k).padStart(5, '0')); t.objectStore('partiels').put(q) })
+    p = q
+  }
+  const flux = rep.body.getReader()
+  let bouts = []
+  let taille = 0
+  for (;;) {
+    const { done, value } = await flux.read()
+    if (done) break
+    bouts.push(value)
+    taille += value.length
+    montrer(p.fait + taille)
+    if (taille >= MORCEAU_HL) {
+      await ecrire(bouts)
+      bouts = []
+      taille = 0
+    }
+  }
+  if (taille) await ecrire(bouts)
+  // Jamais un fichier incomplet présenté comme jouable : il reste « interrompu », et reprendra.
+  if (p.total && p.fait !== p.total) throw new Error(T('horsLigne.interrompu', { titre: x.titre || '—' }))
+  const image = p.vignette ? await dataUrlVignette(x.id) : null
+  await txHL(['elements', 'partiels'], 'readwrite', (t) => {
+    t.objectStore('elements').put({ id: x.id, titre: p.titre, artiste: p.artiste, album: p.album, piste: p.piste, duree: p.duree, genre: p.genre, type: p.type, taille: p.fait, morceaux: p.n, image, le: Date.now() })
+    t.objectStore('partiels').delete(x.id)
+  })
+}
+/** Au démarrage : les téléchargements coupés reprennent seuls. */
+async function reprendreHorsLigne() {
+  await listeHorsLigne()
+  if (HL.partiels.length && capacites && capacites.modules.streaming) telechargerIci(HL.partiels.map((p) => ({ ...p })))
 }
 /** La rubrique « Sur ce téléphone » : place, téléchargements en cours, titres gardés. */
 async function rendreHorsLigne(c) {
@@ -399,18 +474,23 @@ async function rendreHorsLigne(c) {
   const durable = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted().catch(() => false) : false
   const total = l.reduce((n, e) => n + (e.taille || 0), 0)
   const enCours = [...HL.encours.values()]
-  c.replaceChildren(...[
+  const coupes = HL.partiels.filter((p) => !HL.encours.has(p.id))
+  remplir(c, ...[
     el('p', { class: 'discret', texte: T('horsLigne.resume', { n: l.length, taille: octets(total) }) + (place && place.quota ? ' · ' + T('horsLigne.libre', { libre: octets(Math.max(0, place.quota - place.usage)) }) : '') }),
     !durable && navigator.storage && navigator.storage.persist ? el('p', {}, el('button', { class: 'bouton', onclick: async () => { await navigator.storage.persist().catch(() => false); rendreHorsLigne(c) }, texte: T('horsLigne.garder') })) : null,
     HL.erreur ? el('p', { class: 'note', texte: HL.erreur }) : null,
-    enCours.length ? el('ul', { class: 'liste' }, enCours.map((x) => el('li', { class: 'ligne' }, el('span', {}, el('b', { texte: x.titre || '—' }), el('small', { texte: x.total ? T('horsLigne.progression', { pct: Math.round((x.fait / x.total) * 100), taille: octets(x.total) }) : T('horsLigne.attente') }))))) : null,
+    enCours.length ? el('ul', { class: 'liste' }, enCours.map((x) => el('li', { class: 'ligne' }, el('span', {}, el('b', { texte: x.titre || '—' }), el('small', { texte: x.total && !x.attente ? T('horsLigne.progression', { pct: Math.round((x.fait / x.total) * 100), taille: octets(x.total) }) : T('horsLigne.attente') }))))) : null,
+    coupes.length ? el('ul', { class: 'liste' }, coupes.map((p) => el('li', { class: 'ligne-sharo' },
+      el('span', { class: 'ligne-sharo__texte' }, el('b', { texte: p.titre || '—' }), el('small', { texte: T('horsLigne.coupe', { pct: p.total ? Math.round((p.fait / p.total) * 100) : 0, taille: octets(p.total || 0) }) })),
+      capacites && capacites.modules.streaming ? el('button', { class: 'bouton bouton--doux', onclick: () => { telechargerIci([{ ...p }]); rendreHorsLigne(c) }, texte: T('horsLigne.reprendre') }) : null,
+      el('button', { class: 'plus', 'aria-label': T('horsLigne.supprimer'), onclick: async () => { await supprimerHorsLigne(p.id); rendreHorsLigne(c) } }, '✕')))) : null,
     l.length
       ? el('ul', { class: 'liste' }, l.map((e, i) => el('li', {},
           el('button', { class: 'ligne', onclick: () => passerIci(e.id, 0, i, l) },
             e.image ? el('img', { class: 'vignette', src: e.image, alt: '' }) : el('span', { class: 'vignette' }),
             el('span', {}, el('b', { texte: e.titre || '—' }), el('small', { texte: [e.artiste, e.album, octets(e.taille || 0)].filter(Boolean).join(' · ') }))),
           el('button', { class: 'plus', 'aria-label': T('horsLigne.supprimer'), onclick: async () => { await supprimerHorsLigne(e.id); rendreHorsLigne(c) } }, '✕'))))
-      : enCours.length ? null : el('p', { class: 'discret', texte: T('horsLigne.vide') }),
+      : enCours.length || coupes.length ? null : el('p', { class: 'discret', texte: T('horsLigne.vide') }),
   ].filter(Boolean))
 }
 /** Le PC ne répond pas, mais des titres sont sur le téléphone : ils restent écoutables. */
@@ -698,7 +778,7 @@ async function rendreAlbum(c, artiste, nom) {
   const premier = titres.find((x) => x.vignette)
   const total = titres.reduce((s, x) => s + (x.duree || 0), 0)
   const plusieursDisques = new Set(titres.map((x) => x.disque || 0)).size > 1
-  c.replaceChildren(...[
+  remplir(c, ...[
     el('div', { class: 'album-tete' }, vignette(premier ? premier.id : null, 'album-tete__image'),
       el('h1', { class: 'album-tete__titre', texte: nom }),
       el('button', { class: 'lien album-tete__artiste', onclick: () => ouvrirArtiste(artiste), texte: artiste }),
@@ -720,7 +800,7 @@ async function rendreArtiste(c, nom) {
   const [a, albums] = await Promise.all([api('/api/v1/artiste?nom=' + encodeURIComponent(nom)), api('/api/v1/albums?artiste=' + encodeURIComponent(nom)).catch(() => [])])
   const f = a.fiche
   const ids = a.titres.map((x) => x.id)
-  c.replaceChildren(...[
+  remplir(c, ...[
     el('div', { class: 'artiste-tete' }, f && f.photo ? el('img', { class: 'artiste-tete__image', src: f.photo.image, alt: '' }) : vignette(albums[0] && albums[0].vignette, 'artiste-tete__image'),
       el('h1', { class: 'artiste-tete__nom', texte: (f && f.nom) || a.nom }),
       f ? el('p', { class: 'discret', texte: [f.zone, f.debut ? f.debut + (f.fin ? '–' + f.fin : '') : null, (f.genres || []).slice(0, 3).join(', ')].filter(Boolean).join(' · ') }) : null),
@@ -747,13 +827,17 @@ async function rendreFiche(c, id) {
   const lireB = capacites.modules.lecteur ? el('button', { class: 'bouton bouton--plein', disabled: !e.disponible, onclick: () => commande({ action: 'lire', ids: [id] }).then(() => { info.textContent = T('fiche.lance') }), texte: T('fiche.lire') }) : null
   const file = capacites.modules.lecteur ? el('button', { class: 'bouton', disabled: !e.disponible, onclick: () => commande({ action: 'ajouter', ids: [id] }).then(() => { info.textContent = T('fiche.ajoute') }), texte: T('fiche.file') }) : null
   const ici = e.lisibleIci && e.disponible ? el('button', { class: 'bouton', onclick: () => lireIci(id, e.genre, lecteurIci, info), texte: T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter') }) : null
+  await listeHorsLigne()
+  const garder = e.lisibleIci && e.disponible && capacites.modules.streaming && !HL.liste.some((x) => x.id === id)
+    ? el('button', { class: 'bouton', onclick: (ev) => { ev.currentTarget.disabled = true; info.textContent = T('horsLigne.lance'); telechargerIci([{ id, titre: e.titre, artiste: e.artiste, album: e.album, piste: e.piste, duree: e.duree, vignette: e.vignette }]) }, texte: T('horsLigne.telechargerAlbum') })
+    : null
   const artiste = e.artiste ? el('button', { class: 'lien', onclick: () => ouvrirArtiste(e.artiste), texte: e.artiste }) : null
   // Sans valeurs nulles : replaceChildren écrirait « null » en texte.
-  c.replaceChildren(...[
+  remplir(c, ...[
     el('div', { class: 'entete' }, vignette(e.vignette ? e.id : null, ''),
       el('div', {}, el('h2', { texte: (e.oeuvre && e.oeuvre.titre) || e.titre || '—' }), el('p', { class: 'discret' }, artiste, artiste ? ' · ' : '', [e.album, (e.oeuvre && e.oeuvre.annee) || e.annee, e.duree ? duree(e.duree) : null].filter(Boolean).join(' · ')))),
     !e.disponible ? el('p', { class: 'note', texte: T('fiche.absent') }) : null,
-    el('div', { class: 'rangee' }, lireB, file, ici), info, lecteurIci].filter(Boolean))
+    el('div', { class: 'rangee' }, lireB, file, ici, garder), info, lecteurIci].filter(Boolean))
   if (capacites.modules.edition) {
     const favori = el('button', { class: 'bouton', onclick: () => api('/api/v1/favori/' + encodeURIComponent(id), { methode: 'POST', corps: {} }).then(() => { info.textContent = T('fiche.favoriFait') }, (x) => { info.textContent = x.message }), texte: T('fiche.favori') })
     const modifier = el('button', { class: 'bouton', onclick: () => formulaireInfos(c, id, e, info), texte: T('fiche.modifier') })
@@ -819,7 +903,7 @@ async function lireIci(id, genre, ou, info, options = {}) {
 
 async function rendrePersonne(c, q) {
   const p = await api('/api/v1/personne/' + encodeURIComponent(q))
-  c.replaceChildren(el('div', { class: 'entete' }, p.portrait ? el('img', { src: p.portrait.image, alt: '' }) : el('span', { class: 'vide' }),
+  remplir(c, el('div', { class: 'entete' }, p.portrait ? el('img', { src: p.portrait.image, alt: '' }) : el('span', { class: 'vide' }),
     el('div', {}, el('h2', { texte: p.nom || q }), el('p', { class: 'discret', texte: (p.metiers || []).slice(0, 4).join(' · ') }), p.description ? el('p', { texte: p.description }) : null)))
   c.append(bio(p.bio) || '')
   if ((p.locales || []).length) c.append(el('h3', { texte: T('personne.bibliotheque') }), el('ul', { class: 'liste' }, p.locales.map((o) => el('li', {}, el('button', { class: 'ligne', onclick: () => ouvrirFiche(o.id) }, el('span', {}, el('b', { texte: o.titre || '—' }), el('small', { texte: (o.roles || []).map((r) => T('role.' + r)).join(', ') })))))))
@@ -1152,8 +1236,9 @@ function majAppareils() {
 let sharoOnglet = 'amis'
 async function vueSharo() {
   const vue = $('#vue')
-  const onglets = ['amis', capacites.modules.partages && 'partages', 'pc'].filter(Boolean)
-  if (!onglets.includes(sharoOnglet)) sharoOnglet = 'amis'
+  const m = capacites.modules
+  const onglets = [m.sharoLire && 'amis', m.hubs && 'hubs', m.partages && 'partages', m.sharoLire && 'pc'].filter(Boolean)
+  if (!onglets.includes(sharoOnglet)) sharoOnglet = onglets[0]
   const segments = el('div', { class: 'segments', role: 'tablist' }, onglets.map((o) => el('button', { role: 'tab', 'aria-selected': String(sharoOnglet === o), onclick: () => { sharoOnglet = o; vueSharo() }, texte: T('sharo.onglet.' + o) })))
   const corps = el('div', {}, squelette(5))
   vue.replaceChildren(el('h1', { class: 'titre-page', texte: 'Sharo' }), segments, corps)
@@ -1161,6 +1246,7 @@ async function vueSharo() {
     const e = await api('/api/v1/sharo')
     if (!e.actif) return corps.replaceChildren(el('p', { class: 'note', texte: T('sharo.inactif') }))
     if (sharoOnglet === 'amis') rendreAmisSharo(corps, e)
+    else if (sharoOnglet === 'hubs') await rendreHubsSharo(corps)
     else if (sharoOnglet === 'partages') rendrePartagesSharo(corps, e)
     else rendreTransfertsSharo(corps, e)
   } catch (x) {
@@ -1170,7 +1256,7 @@ async function vueSharo() {
 }
 
 function rendreAmisSharo(c, e) {
-  c.replaceChildren(
+  remplir(c, 
     e.dossier ? null : el('p', { class: 'note', texte: T('sharo.sansDossier') }),
     e.amis.length
       ? el('ul', { class: 'liste' }, e.amis.map((a) => el('li', {}, el('button', { class: 'ligne', onclick: () => ouvrirPage((p) => rendreCatalogueAmi(p, a)) },
@@ -1189,7 +1275,7 @@ async function rendreCatalogueAmi(c, a) {
   // Un ami hors ligne : le PC tente de le joindre avant de rendre sa bibliothèque gardée (quelques secondes).
   const liste = squelette(5)
   const plus = el('button', { class: 'bouton bouton--doux', hidden: true, texte: T('sharo.plus') })
-  c.replaceChildren(el('h1', { class: 'titre-page', texte: a.pseudo }), a.enLigne ? null : el('p', { class: 'discret', texte: T('sharo.catalogueGarde') }), champ, segs, liste, plus)
+  remplir(c, el('h1', { class: 'titre-page', texte: a.pseudo }), a.enLigne ? null : el('p', { class: 'discret', texte: T('sharo.catalogueGarde') }), champ, segs, liste, plus)
   async function charger(ajout) {
     const p = await api('/api/v1/sharo/catalogue?ami=' + encodeURIComponent(a.id) + '&page=' + page + (rubrique ? '&rubrique=' + rubrique : '') + (q ? '&q=' + encodeURIComponent(q) : ''))
     const rubriques = ['audio', 'video', 'photo', 'jeu', 'fichier'].filter((r) => p.nombres[r])
@@ -1233,6 +1319,184 @@ function ligneAmi(a, x) {
     bouton)
 }
 
+// ── Les hubs (§ 19.11) ────────────────────────────────────────────────
+// Ce qui est partagé dans le hub seulement, jamais la bibliothèque entière des membres ; un
+// fichier va sur le PC, avec l'autorisation du hub. Les gestes d'administration sont revérifiés
+// par le PC au moment de les faire.
+const ROLES_HUB = ['admin', 'moderateur', 'contributeur', 'membre', 'lecture']
+const jourCourt = (le) => (le ? new Date(le * 1000).toLocaleDateString(document.documentElement.lang || undefined, { day: 'numeric', month: 'short' }) : '')
+
+async function rendreHubsSharo(c) {
+  const r = await api('/api/v1/sharo/hubs')
+  if (!r.actif) return remplir(c, el('p', { class: 'note', texte: T('sharo.inactif') }))
+  const champ = r.hubs.length > 6 ? el('input', { class: 'champ champ--recherche', type: 'search', placeholder: T('sharo.hub.chercher'), 'aria-label': T('sharo.hub.chercher') }) : null
+  const liste = el('ul', { class: 'liste' })
+  const dessiner = () => {
+    const q = sansAccents(champ?.value.trim() || '')
+    const vus = r.hubs.filter((h) => !q || sansAccents([h.nom, h.sousTitre, h.description].join(' ')).includes(q))
+    liste.replaceChildren(...(vus.length ? vus.map(ligneHubListe) : [el('li', { class: 'discret', texte: T('sharo.rien') })]))
+  }
+  champ?.addEventListener('input', dessiner)
+  dessiner()
+  remplir(c, r.hubs.length ? [champ, liste] : el('p', { class: 'discret', texte: T('sharo.hub.aucun') }))
+}
+
+const sansAccents = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+function ligneHubListe(h) {
+  return el('li', {}, el('button', { class: 'ligne', onclick: () => ouvrirPage((p) => rendreHub(p, h.id)) },
+      el('span', { class: 'presence', 'data-en-ligne': String(h.enLigne > 0), 'aria-hidden': 'true' }),
+      el('span', {}, el('b', { texte: h.nom }),
+        el('small', { texte: [h.sousTitre || h.description, T('sharo.hub.role.' + h.role), T('sharo.hub.membres', { n: h.membres }), h.enLigne ? T('sharo.hub.enLigne', { n: h.enLigne }) : null].filter(Boolean).join(' · ') })),
+      h.nonLus ? el('span', { class: 'pastille', texte: String(h.nonLus), 'aria-label': T('sharo.hub.nonLus', { n: h.nonLus }) }) : null))
+}
+
+let hubOnglet = 'bibliotheque'
+async function rendreHub(c, id) {
+  remplir(c, squelette(5))
+  const h = await api('/api/v1/sharo/hub?id=' + encodeURIComponent(id))
+  const onglets = ['bibliotheque', 'activite', 'membres', 'apropos']
+  const corps = el('div', {})
+  const segments = el('div', { class: 'segments segments--defile', role: 'tablist' })
+  const montrer = () => {
+    segments.replaceChildren(...onglets.map((o) => el('button', { role: 'tab', 'aria-selected': String(hubOnglet === o), onclick: () => { hubOnglet = o; montrer() }, texte: T('sharo.hub.onglet.' + o) })))
+    corps.replaceChildren(squelette(4))
+    const f = { bibliotheque: rendreBibliothequeHub, activite: rendreActiviteHub, membres: rendreMembresHub, apropos: rendreAProposHub }[hubOnglet]
+    Promise.resolve().then(() => f(corps, h, () => rendreHub(c, id))).catch((x) => { corps.replaceChildren(); erreurVue(x, corps) })
+  }
+  remplir(c, 
+    el('div', { class: 'hub-banniere', 'data-image': String(!!h.banniere), 'aria-hidden': 'true' }, h.banniere ? el('img', { src: h.banniere, alt: '' }) : null),
+    el('h1', { class: 'titre-page', texte: h.nom }),
+    el('p', { class: 'discret', texte: [h.profil.sousTitre || h.description, T('sharo.hub.role.' + h.role)].filter(Boolean).join(' · ') }),
+    segments, corps)
+  montrer()
+}
+
+async function rendreBibliothequeHub(c, h) {
+  let rubrique = null
+  let q = ''
+  let page = 0
+  const champ = el('input', { class: 'champ champ--recherche', type: 'search', placeholder: T('sharo.chercher'), 'aria-label': T('sharo.chercher') })
+  const segs = el('div', { class: 'segments segments--defile', role: 'tablist' })
+  const liste = squelette(5)
+  const plus = el('button', { class: 'bouton bouton--doux', hidden: true, texte: T('sharo.plus') })
+  const contribue = capacites.modules.partages && h.role !== 'lecture'
+  remplir(c, 
+    h.telecharge ? null : el('p', { class: 'note', texte: T('sharo.hub.interdit') }),
+    champ, segs, liste, plus,
+    contribue ? el('p', { class: 'discret', texte: T('sharo.hub.ajouterAide') }) : null)
+  async function charger(ajout) {
+    const p = await api('/api/v1/sharo/hub/bibliotheque?id=' + encodeURIComponent(h.id) + '&page=' + page + (rubrique ? '&rubrique=' + rubrique : '') + (q ? '&q=' + encodeURIComponent(q) : ''))
+    const rubriques = ['audio', 'video', 'photo', 'jeu', 'fichier'].filter((r) => p.nombres[r])
+    if (!rubrique && rubriques.length) {
+      rubrique = rubriques[0]
+      return charger(false)
+    }
+    segs.replaceChildren(...rubriques.map((r) => el('button', { role: 'tab', 'aria-selected': String(r === rubrique), onclick: () => { rubrique = r; page = 0; charger(false) }, texte: T('sharo.rubrique.' + r) + ' · ' + p.nombres[r] })))
+    liste.removeAttribute('aria-busy')
+    liste.removeAttribute('aria-label')
+    const lignes = p.elements.map((x) => ligneHub(h, x))
+    if (ajout) liste.append(...lignes)
+    else liste.replaceChildren(...(lignes.length ? lignes : [el('li', { class: 'discret', texte: q ? T('sharo.rien') : T('sharo.hub.vide') })]))
+    plus.hidden = (page + 1) * 50 >= p.total
+  }
+  plus.addEventListener('click', () => { page++; charger(true).catch((x) => etat(x.message, false)) })
+  let minuterie
+  champ.addEventListener('input', () => {
+    clearTimeout(minuterie)
+    minuterie = setTimeout(() => { q = champ.value.trim(); page = 0; charger(false).catch((x) => etat(x.message, false)) }, 300)
+  })
+  await charger(false)
+}
+
+function ligneHub(h, x) {
+  const qui = x.deMoi ? T('sharo.hub.deMoi') : T('sharo.hub.par', { pseudo: x.pseudo || '?' })
+  let bouton = null
+  if (!x.deMoi && h.telecharge) {
+    bouton = el('button', { class: 'bouton bouton--doux', texte: T('sharo.surMonPc') })
+    bouton.addEventListener('click', async () => {
+      bouton.disabled = true
+      bouton.textContent = T('sharo.envoi')
+      try {
+        await api('/api/v1/sharo/hub/telecharger', { methode: 'POST', corps: { groupe: h.id, id: x.id, membre: x.membre } })
+        bouton.textContent = T('sharo.demande')
+      } catch (e) {
+        bouton.disabled = false
+        bouton.textContent = T('sharo.surMonPc')
+        etat(e.message, false)
+      }
+    })
+  }
+  return el('li', { class: 'ligne-sharo' },
+    el('span', { class: 'ligne-sharo__texte' }, el('b', { texte: x.titre || '—' }), el('small', { texte: [x.artiste, x.album, x.annee, octets(x.octets || 0), qui].filter(Boolean).join(' · ') })),
+    bouton)
+}
+
+function rendreActiviteHub(c, h) {
+  remplir(c, h.activite.length
+    ? el('ul', { class: 'liste-cartes' }, h.activite.map((a) => el('li', { class: 'carte' },
+      el('b', { texte: a.pseudo }), ' ', T('sharo.hub.act.' + a.genre),
+      el('small', { class: 'discret', texte: ' · ' + jourCourt(a.le) }))))
+    : el('p', { class: 'discret', texte: T('sharo.hub.aucuneActivite') }))
+}
+
+function rendreMembresHub(c, h, relire) {
+  const geste = async (corps, bouton, confirmation) => {
+    if (confirmation && !confirm(confirmation)) return
+    if (bouton) bouton.disabled = true
+    try {
+      await api('/api/v1/sharo/hub/membre', { methode: 'POST', corps: { groupe: h.id, ...corps } })
+      etat(T('sharo.fait'), true)
+      relire()
+    } catch (e) {
+      if (bouton) bouton.disabled = false
+      etat(e.message, false)
+    }
+  }
+  const ligne = (m) => {
+    const gerable = h.gerer && !m.moi && m.id !== h.createur
+    let role = el('small', { texte: T('sharo.hub.role.' + m.role) })
+    let retirer = null
+    if (gerable) {
+      role = el('select', { class: 'champ champ--petit', 'aria-label': T('sharo.hub.changerRole', { pseudo: m.pseudo }) },
+        ROLES_HUB.map((r) => el('option', { value: r, selected: r === (m.role === 'proprietaire' ? 'admin' : m.role), texte: T('sharo.hub.role.' + r) })))
+      role.addEventListener('change', () => geste({ action: 'role', membre: m.id, role: role.value }, role))
+      retirer = el('button', { class: 'bouton', texte: T('sharo.hub.retirer') })
+      retirer.addEventListener('click', () => geste({ action: 'retirer', membre: m.id }, retirer, T('sharo.hub.retirerConfirmer', { pseudo: m.pseudo })))
+    }
+    return el('li', { class: 'ligne-sharo' },
+      el('span', { class: 'presence', 'data-en-ligne': String(!!m.enLigne), 'aria-hidden': 'true' }),
+      el('span', { class: 'ligne-sharo__texte' }, el('b', { texte: m.moi ? T('sharo.hub.moi', { pseudo: m.pseudo }) : m.pseudo }), gerable ? null : role),
+      gerable ? role : null, retirer)
+  }
+  const blocs = [el('ul', { class: 'liste' }, h.membres.map(ligne))]
+  if (h.gerer) {
+    if ((h.invites || []).length) blocs.push(el('h2', { class: 'titre-section', texte: T('sharo.hub.invites') }), el('ul', { class: 'liste' }, h.invites.map((i) => el('li', { class: 'discret', texte: i.pseudo }))))
+    if ((h.invitables || []).length) {
+      blocs.push(el('h2', { class: 'titre-section', texte: T('sharo.hub.inviterTitre') }),
+        el('ul', { class: 'liste' }, h.invitables.map((a) => {
+          const b = el('button', { class: 'bouton bouton--doux', texte: T('sharo.hub.inviter') })
+          b.addEventListener('click', () => geste({ action: 'inviter', membre: a.id }, b))
+          return el('li', { class: 'ligne-sharo' }, el('span', { class: 'ligne-sharo__texte' }, el('b', { texte: a.pseudo })), b)
+        })))
+    }
+    blocs.push(el('p', { class: 'discret', texte: T('sharo.hub.gererAide') }))
+  }
+  remplir(c, ...blocs)
+}
+
+function rendreAProposHub(c, h) {
+  const p = h.profil
+  const bloc = (k, texte) => (texte ? [el('h2', { class: 'titre-section', texte: T('sharo.hub.' + k) }), el('p', { class: 'texte-long', texte })] : [])
+  const liens = [p.site ? { titre: T('sharo.hub.site'), url: p.site } : null, ...(p.liens || [])].filter(Boolean)
+  const tout = [
+    ...(h.description ? [el('p', { class: 'texte-long', texte: h.description })] : []),
+    ...bloc('annonce', p.annonce), ...bloc('objectifs', p.objectifs), ...bloc('bienvenue', p.bienvenue), ...bloc('charte', p.charte),
+    ...((p.mots || []).length ? [el('h2', { class: 'titre-section', texte: T('sharo.hub.mots') }), el('p', { class: 'discret', texte: p.mots.join(' · ') })] : []),
+    ...(liens.length ? [el('h2', { class: 'titre-section', texte: T('sharo.hub.liens') }), el('ul', { class: 'credits' }, liens.map((l) => el('li', {}, el('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer', texte: l.titre || l.url }))))] : []),
+  ]
+  remplir(c, ...(tout.length ? tout : [el('p', { class: 'discret', texte: T('sharo.hub.rienAPropos') })]))
+}
+
 /** Les transferts du PC, relus toutes les 3 s tant que la page est là ; pause, reprise, annulation. */
 function rendreTransfertsSharo(c, e) {
   const agir = async (id, action) => {
@@ -1248,7 +1512,7 @@ function rendreTransfertsSharo(c, e) {
     t.etat === 'pause' ? el('button', { class: 'bouton bouton--doux', onclick: () => agir(t.id, 'reprise'), texte: T('sharo.reprendre') }) : null,
     ['encours', 'pause', 'attente', 'file', 'differe'].includes(t.etat) ? el('button', { class: 'bouton', onclick: () => agir(t.id, 'annuler'), texte: T('sharo.annuler') }) : null
   ].filter(Boolean)
-  const dessiner = (l) => c.replaceChildren(
+  const dessiner = (l) => remplir(c, 
     el('p', { class: 'discret', texte: T('sharo.surLePc') }),
     l.length
       ? el('ul', { class: 'liste' }, l.map((t) => el('li', { class: 'transfert' },
@@ -1283,7 +1547,7 @@ function rendrePartagesSharo(c, e) {
       el('p', { class: 'discret', texte: [T('sharo.pour', { qui: r.pour.join(', ') }), T('sharo.compte', { n: r.n || 0, taille: octets(r.octets || 0) }), r.futurs ? T('sharo.avecFuturs') : null, r.pause ? T('sharo.enPause') : null].filter(Boolean).join(' · ') }),
       el('div', { class: 'rangee' }, pause, retirer))
   })
-  c.replaceChildren(
+  remplir(c, 
     lignes.length ? el('ul', { class: 'liste-cartes' }, lignes) : el('p', { class: 'discret', texte: T('sharo.aucunPartage') }),
     el('p', { class: 'discret', texte: T('sharo.ajouterAide') }))
 }
@@ -1312,7 +1576,7 @@ const boutonPartager = (portee) => (capacites.modules.partages
 
 async function rendrePartagerSharo(c, portee) {
   const [e, a] = await Promise.all([api('/api/v1/sharo'), api('/api/v1/sharo/apercu?' + new URLSearchParams(portee))])
-  if (!e.actif) return c.replaceChildren(el('p', { class: 'note', texte: T('sharo.inactif') }))
+  if (!e.actif) return remplir(c, el('p', { class: 'note', texte: T('sharo.inactif') }))
   const choisis = new Set()
   const nom = portee.genre === 'album' ? portee.artiste + ' — ' + portee.album : portee.artiste
   const bouton = el('button', { class: 'bouton bouton--plein', disabled: true, texte: T('sharo.choisir') })
@@ -1337,7 +1601,7 @@ async function rendrePartagerSharo(c, portee) {
   bouton.addEventListener('click', async () => {
     if (await regleSharo({ action: 'creer', portee, destinataires: [...choisis], futurs: futurs.checked }, bouton)) history.back()
   })
-  c.replaceChildren(
+  remplir(c, 
     el('h1', { class: 'titre-page', texte: T('sharo.partagerTitre') }),
     el('p', {}, el('b', { texte: nom })),
     el('p', { class: 'discret', texte: a.n ? T('sharo.compte', { n: a.n, taille: octets(a.octets || 0) }) : T('sharo.apercuVide') }),
@@ -1365,12 +1629,22 @@ function afficher(v) {
 
 if (window.isSecureContext && 'serviceWorker' in navigator) navigator.serviceWorker.register(window.EntubePorte ? 'sw.js' : '/sw.js').catch(() => null)
 
+let finAttentePorte = null
+function attentePorte() {
+  const P = window.EntubePorte
+  if (!P || P.relie() || finAttentePorte) return
+  const ligne = el('p', { role: 'status', texte: T('porte.etape.' + (P.etape() || 'relais')) })
+  $('#vue').replaceChildren(el('div', { class: 'note' }, ligne))
+  finAttentePorte = P.surEtape((e) => { if (['relais', 'reveil', 'liaison'].includes(e)) ligne.textContent = T('porte.etape.' + e) })
+}
 async function demarrer() {
+  attentePorte()
   try {
     capacites = await api('/api/v1/capacites')
+    if (finAttentePorte) { finAttentePorte(); finAttentePorte = null }
     // L'association aussi dans le cookie (le stockage de la page peut se perdre, Firefox sur iPhone).
     api('/api/v1/garder', { methode: 'POST', corps: {} }).catch(() => null)
-    listeHorsLigne()
+    reprendreHorsLigne()
   } catch (e) {
     if (e instanceof NonAutorise) return oublierLocalement(T('appairage.retire'))
     if ((await listeHorsLigne()).length) {
@@ -1380,7 +1654,9 @@ async function demarrer() {
     }
     // Le Veilleur du PC ouvre EnTube (§ 19.3) : on le dit, et l'on réessaie comme d'habitude.
     const reveil = window.EntubePorte && window.EntubePorte.reveil() === 'lance'
-    $('#vue').replaceChildren(el('div', { class: 'note' }, el('p', { texte: T(reveil ? 'porte.reveil' : 'injoignable') }), el('button', { class: 'bouton bouton--doux', onclick: () => demarrer(), texte: T('reessayer') })))
+    if (finAttentePorte) { finAttentePorte(); finAttentePorte = null }
+    const raison = e && e.message && e.message !== T('injoignable') ? el('p', { class: 'discret', texte: e.message }) : null
+    $('#vue').replaceChildren(el('div', { class: 'note' }, el('p', { texte: T(reveil ? 'porte.reveil' : 'injoignable') }), raison, el('button', { class: 'bouton bouton--doux', onclick: () => demarrer(), texte: T('reessayer') })))
     return setTimeout(demarrer, 5000)
   }
   const nav = $('#nav')
