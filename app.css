@@ -1,0 +1,258 @@
+/* EnTube mobile (refait le 19 nov.) : à la manière d'un lecteur de musique de téléphone — grands titres,
+   pochettes en premier, onglets en bas, mini-lecteur flottant et lecteur plein écran. Clair et sombre. */
+:root {
+  --fond: #ffffff;
+  --surface: #f2f2f7;
+  --surface-2: #e5e5ea;
+  --texte: #000000;
+  --discret: #6e6e73;
+  --bord: rgb(60 60 67 / 0.18);
+  --accent: #e11d63;
+  --accent-texte: #ffffff;
+  /* Le rose en couleur de texte (§ 19.12) : 4,9:1 au moins sur le fond et les surfaces. */
+  --accent-lisible: #be1456;
+  --verre: rgb(249 249 249 / 0.78);
+  --ok: #15803d;
+  --alerte: #b45309;
+  --danger: #c41c3b;
+  --rayon: 12px;
+  --nav: 56px;
+  --mini: 64px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fond: #000000;
+    --surface: #1c1c1e;
+    --surface-2: #2c2c2e;
+    --texte: #ffffff;
+    --discret: #98989f;
+    --bord: rgb(84 84 88 / 0.5);
+    --verre: rgb(30 30 30 / 0.78);
+    --ok: #4ade80;
+    --alerte: #fbbf24;
+    --danger: #ff6b81;
+    --accent-lisible: #ff6fa0;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+/* Un élément caché le reste, quel que soit son affichage. */
+[hidden] { display: none !important; }
+html, body { margin: 0; background: var(--fond); color: var(--texte); font: 1rem/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+/* La taille de base (17 px) ; sur iOS, celle choisie dans Réglages ▸ Luminosité ▸ Taille du texte (§ 19.12). */
+html { font-size: 106.25%; }
+@supports (font: -apple-system-body) { html { font: -apple-system-body; } }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: var(--accent-lisible); }
+
+/* La tête : discrète, l'état de la connexion à droite. */
+.tete { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; background: var(--verre); -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px); }
+.tete img { width: 22px; height: 22px; }
+.tete b { font-size: 0.882rem; font-weight: 600; }
+.etat { margin-left: auto; font-size: 0.706rem; color: var(--discret); }
+.etat[data-ok="true"] { color: var(--ok); }
+.etat[data-ok="false"] { color: var(--alerte); }
+
+main { padding: 4px 16px calc(var(--nav) + 24px + env(safe-area-inset-bottom)); max-width: 900px; margin: 0 auto; outline: none; }
+body.avec-mini main { padding-bottom: calc(var(--nav) + var(--mini) + 32px + env(safe-area-inset-bottom)); }
+.titre-page { font-size: 2.0rem; font-weight: 800; letter-spacing: -0.02em; margin: 8px 0 14px; }
+.titre-section { font-size: 1.294rem; font-weight: 700; letter-spacing: -0.01em; margin: 26px 0 10px; }
+h2 { font-size: 1.176rem; margin: 4px 0 12px; text-wrap: balance; }
+h3 { font-size: 1.0rem; margin: 20px 0 8px; }
+p { margin: 8px 0; }
+.discret { color: var(--discret); font-size: 0.882rem; }
+.carte { background: var(--surface); border-radius: var(--rayon); padding: 14px; margin-bottom: 12px; }
+.note { padding: 12px 14px; border-radius: var(--rayon); background: var(--surface); border-left: 4px solid var(--alerte); margin: 12px 0; }
+
+.bouton { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 18px; border-radius: 999px; border: 0; background: var(--surface); font-weight: 600; }
+.bouton svg { width: 18px; height: 18px; }
+.bouton:active { transform: scale(0.97); }
+.bouton--plein { background: var(--accent); color: var(--accent-texte); }
+.bouton--doux { background: var(--surface); color: var(--accent-lisible); border-radius: 10px; }
+.bouton--alerte { background: var(--surface); color: var(--danger); width: 100%; margin-top: 8px; }
+.bouton[disabled] { opacity: 0.5; }
+.rangee { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+.rangee--egale > * { flex: 1; }
+.champ { width: 100%; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 0; background: var(--surface); }
+.champ--recherche { margin-bottom: 8px; }
+.lien { border: 0; background: none; padding: 0; color: var(--accent-lisible); font: inherit; font-weight: 600; text-align: left; min-height: 44px; }
+
+.segments { display: flex; background: var(--surface); border-radius: 9px; padding: 2px; margin-bottom: 12px; }
+.segments button { flex: 1; min-height: 40px; border: 0; border-radius: 7px; background: none; font-size: 0.824rem; font-weight: 500; }
+.segments button[aria-selected="true"] { background: var(--fond); box-shadow: 0 1px 4px rgb(0 0 0 / 0.14); font-weight: 600; }
+@media (prefers-color-scheme: dark) { .segments button[aria-selected="true"] { background: var(--surface-2); } }
+
+/* Listes : une ligne fine, la pochette à gauche, le bouton « ⋯ » à droite. */
+.liste { list-style: none; margin: 0; padding: 0; }
+.liste > li { display: flex; align-items: center; border-bottom: 0.5px solid var(--bord); }
+.ligne { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 0; min-height: 60px; text-align: left; background: none; border: 0; }
+.ligne span { min-width: 0; }
+.ligne b, .ligne small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ligne b { font-weight: 500; }
+.ligne small { color: var(--discret); font-size: 0.824rem; }
+.ligne[aria-current="true"] b { color: var(--accent-lisible); }
+.plus { flex: none; width: 40px; height: 44px; border: 0; background: none; color: var(--discret); font-size: 1.176rem; }
+.vignette { width: 48px; height: 48px; flex: none; border-radius: 6px; background: var(--surface-2); object-fit: cover; }
+.vignette--ronde { border-radius: 50%; width: 56px; height: 56px; }
+.vignette--video { width: 76px; height: 44px; }
+
+/* Pochettes : en grille, ou en carrousel horizontal. */
+.grille { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; }
+@media (min-width: 600px) { .grille { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); } }
+.carrousel { display: grid; grid-auto-flow: column; grid-auto-columns: 42%; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; margin: 0 -16px; padding: 0 16px 6px; scrollbar-width: none; }
+.carrousel::-webkit-scrollbar { display: none; }
+.carrousel > * { scroll-snap-align: start; }
+@media (min-width: 600px) { .carrousel { grid-auto-columns: 180px; } }
+.tuile { display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; background: none; text-align: left; min-width: 0; }
+.tuile__image { display: block; width: 100%; aspect-ratio: 1; border-radius: 8px; object-fit: cover; background: var(--surface-2); margin-bottom: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.08); }
+.tuile b, .tuile small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tuile b { font-size: 0.882rem; font-weight: 500; }
+.tuile small { font-size: 0.824rem; color: var(--discret); }
+
+/* La page d'un album et d'un artiste. */
+.album-tete, .artiste-tete { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 8px 0 4px; }
+.album-tete__image { width: min(68vw, 280px); aspect-ratio: 1; border-radius: 10px; object-fit: cover; background: var(--surface-2); box-shadow: 0 12px 32px rgb(0 0 0 / 0.22); }
+.album-tete__titre { font-size: 1.294rem; font-weight: 700; margin: 18px 0 2px; }
+.album-tete__artiste { font-size: 1.176rem; font-weight: 500; text-align: center; }
+.artiste-tete__image { width: min(52vw, 220px); aspect-ratio: 1; border-radius: 50%; object-fit: cover; background: var(--surface-2); box-shadow: 0 12px 32px rgb(0 0 0 / 0.2); }
+.artiste-tete__nom { font-size: 1.765rem; font-weight: 800; margin: 16px 0 2px; }
+.pistes { list-style: none; margin: 8px 0 0; padding: 0; }
+.pistes > li { display: flex; align-items: center; border-bottom: 0.5px solid var(--bord); }
+.piste { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; min-height: 50px; border: 0; background: none; text-align: left; padding: 6px 0; }
+.piste__num { width: 26px; flex: none; text-align: right; color: var(--discret); font-variant-numeric: tabular-nums; }
+.piste__titre { flex: 1; min-width: 0; }
+.piste__titre b, .piste__titre small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.piste__titre b { font-weight: 400; }
+.piste__titre small { font-size: 0.824rem; color: var(--discret); }
+.piste__duree { color: var(--discret); font-size: 0.824rem; font-variant-numeric: tabular-nums; }
+.piste[data-joue="true"] .piste__titre b, .piste[data-joue="true"] .piste__num { color: var(--accent-lisible); font-weight: 600; }
+
+/* Les onglets, en verre dépoli. */
+.nav { position: fixed; z-index: 4; left: 0; right: 0; bottom: 0; display: flex; background: var(--verre); -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px); border-top: 0.5px solid var(--bord); padding-bottom: env(safe-area-inset-bottom); }
+.nav button { flex: 1; min-height: var(--nav); border: 0; background: none; font-size: 0.706rem; font-weight: 500; color: var(--discret); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+.nav button[aria-current="page"] { color: var(--accent-lisible); }
+.nav svg { width: 26px; height: 26px; }
+
+/* Le mini-lecteur : flottant au-dessus des onglets et des pages ouvertes (le lecteur plein écran le couvre), la pochette, le titre, lecture et suivant. */
+.mini { position: fixed; z-index: 6; left: 8px; right: 8px; bottom: calc(var(--nav) + 6px + env(safe-area-inset-bottom)); height: var(--mini); display: flex; align-items: center; gap: 4px; padding: 0 6px 0 8px; background: var(--verre); -webkit-backdrop-filter: saturate(1.8) blur(24px); backdrop-filter: saturate(1.8) blur(24px); border-radius: 14px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.18); overflow: hidden; }
+.mini__ouvrir { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; border: 0; background: none; text-align: left; padding: 0; height: 100%; }
+.mini__image { width: 48px; height: 48px; flex: none; border-radius: 6px; object-fit: cover; background: var(--surface-2); box-shadow: 0 2px 6px rgb(0 0 0 / 0.15); }
+.mini__textes { min-width: 0; }
+.mini__textes b, .mini__textes small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini__textes b { font-size: 0.882rem; font-weight: 500; }
+.mini__textes small { font-size: 0.765rem; color: var(--discret); }
+.mini__bouton { width: 44px; height: 44px; flex: none; border: 0; background: none; display: inline-flex; align-items: center; justify-content: center; }
+.mini__bouton svg { width: 26px; height: 26px; }
+.mini__avance { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); transition: width 0.4s linear; }
+
+/* Le lecteur plein écran : il monte du bas, la pochette en grand. */
+.lecteur { position: fixed; inset: 0; z-index: 7; overflow-y: auto; background: linear-gradient(180deg, var(--surface-2), var(--fond) 70%); padding: calc(8px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); transform: translateY(100%); transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.lecteur.ouvert { transform: none; }
+.lecteur__fermer { display: block; margin: 0 auto 6px; width: 64px; height: 28px; border: 0; background: none; color: var(--discret); }
+.lecteur__fermer svg { width: 28px; height: 28px; }
+.lecteur__haut { display: flex; justify-content: center; padding: 8px 0 22px; }
+.lecteur__image { width: min(84vw, 360px); aspect-ratio: 1; border-radius: 12px; object-fit: cover; background: var(--surface-2); box-shadow: 0 18px 44px rgb(0 0 0 / 0.3); transition: transform 0.3s ease; }
+body[data-pause="true"] .lecteur__image { transform: scale(0.86); }
+.lecteur__bas { max-width: 420px; margin: 0 auto; }
+.lecteur__titre { font-size: 1.294rem; font-weight: 700; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lecteur__artiste { display: block; border: 0; background: none; padding: 0; color: var(--accent-lisible); font-size: 1.176rem; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; min-height: 30px; }
+.curseur { width: 100%; accent-color: var(--texte); min-height: 32px; margin: 10px 0 0; }
+.temps { display: flex; justify-content: space-between; font-size: 0.706rem; color: var(--discret); font-variant-numeric: tabular-nums; }
+.commandes { display: flex; justify-content: space-between; align-items: center; margin: 18px 0 14px; }
+.commande { width: 60px; height: 60px; border: 0; background: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.commande svg { width: 38px; height: 38px; }
+.commande--grande svg { width: 54px; height: 54px; }
+.commande--petite svg { width: 22px; height: 22px; }
+.commande--petite { color: var(--discret); }
+.commande--petite[aria-pressed="true"] { color: var(--accent-lisible); background: var(--surface-2); }
+.commande:active { transform: scale(0.9); }
+.volume { display: flex; align-items: center; gap: 10px; color: var(--discret); }
+.volume svg { width: 18px; height: 18px; flex: none; }
+.volume .curseur { margin: 0; }
+.lecteur__outils { display: flex; justify-content: space-around; margin: 18px 0 8px; }
+.lecteur__outil { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; min-width: 96px; border: 0; background: none; color: var(--discret); font-size: 0.706rem; }
+.lecteur__outil svg { width: 24px; height: 24px; }
+.lecteur__outil[data-on="true"], .lecteur__outil[aria-pressed="true"] { color: var(--accent-lisible); }
+.lecteur__appareil { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.appareils { background: var(--surface); border-radius: var(--rayon); padding: 8px 12px 12px; margin: 8px 0; }
+.appareil { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; border: 0; border-bottom: 0.5px solid var(--bord); background: none; text-align: left; }
+.appareil span { flex: 1; }
+.appareil svg { width: 22px; height: 22px; flex: none; }
+.appareil[aria-current="true"] { color: var(--accent-lisible); font-weight: 600; }
+.file { list-style: none; margin: 8px 0; padding: 0; background: var(--surface); border-radius: var(--rayon); }
+.file .ligne { padding: 8px 12px; min-height: 52px; }
+
+/* Les pages par-dessus : fiche, artiste, album. */
+/* Les onglets restent visibles sous une page ouverte (un onglet touché la referme). */
+.fiche { position: fixed; inset: 0 0 calc(var(--nav) + env(safe-area-inset-bottom)) 0; z-index: 5; background: var(--fond); overflow-y: auto; padding: calc(8px + env(safe-area-inset-top)) 16px 24px; }
+body.avec-mini .fiche { padding-bottom: calc(var(--mini) + 24px); }
+.retour { border: 0; background: none; color: var(--accent-lisible); font-size: 1.0rem; min-height: 44px; padding: 0; }
+.fiche .entete { display: flex; gap: 14px; align-items: flex-start; margin: 12px 0; }
+.fiche .entete img, .fiche .entete .vide { width: 112px; aspect-ratio: 1; border-radius: 10px; object-fit: cover; background: var(--surface-2); flex: none; }
+.fiche .credits, .credits { list-style: none; padding: 0; margin: 0; }
+.credits li { padding: 6px 0; border-bottom: 0.5px solid var(--bord); }
+
+.puces { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+.puce { min-height: 36px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--surface); font-size: 0.882rem; }
+.puce--fixe { display: inline-flex; align-items: center; }
+.media-ici { width: 100%; margin: 12px 0; border-radius: 12px; background: #000; }
+audio.media-ici { background: none; }
+.code { font-family: ui-monospace, monospace; font-size: 0.765rem; word-break: break-all; }
+.squelette { height: 56px; margin: 8px 0; border-radius: 10px; background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%); background-size: 200% 100%; animation: squelette 1.2s ease-in-out infinite; list-style: none; }
+@keyframes squelette { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .squelette { animation: none; }
+  .lecteur, .lecteur__image, .mini__avance { transition: none; }
+  .bouton:active, .commande:active { transform: none; }
+}
+/* La page qui installe l'autorité locale (§ 19.2). */
+.certificat { padding-top: calc(16px + env(safe-area-inset-top)); }
+.certificat ol { padding-left: 20px; }
+.certificat li { margin: 6px 0; }
+.empreinte { display: block; overflow-wrap: anywhere; font-size: 0.706rem; }
+
+a.bouton { text-decoration: none; display: inline-block; }
+
+/* « Ce PC » (§ 19.5) : chaque état sur sa ligne, une coche ou une croix devant. */
+.dispo__liste { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.dispo__liste li { padding-left: 24px; position: relative; }
+.dispo__liste li::before { position: absolute; left: 0; font-weight: 700; }
+.dispo__ok::before { content: '✓'; color: var(--ok, #1a7f37); }
+.dispo__non::before { content: '✕'; color: var(--alerte); }
+
+/* Sharo sur le téléphone (§ 19.11). */
+.presence { width: 10px; height: 10px; border-radius: 50%; background: var(--discret); flex: none; }
+.presence[data-en-ligne="true"] { background: var(--ok); }
+.segments--defile { overflow-x: auto; }
+.segments--defile button { flex: none; padding: 0 12px; white-space: nowrap; }
+.ligne-sharo { display: flex; align-items: center; gap: 10px; padding: 8px 0; min-height: 56px; border-bottom: 1px solid var(--surface); }
+.ligne-sharo__texte { flex: 1; min-width: 0; }
+.ligne-sharo__texte b, .ligne-sharo__texte small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ligne-sharo__texte small { color: var(--discret); font-size: 0.824rem; }
+.ligne-sharo .bouton { flex: none; }
+.liste li.transfert { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--surface); }
+.transfert .rangee { margin: 4px 0 0; }
+.transfert .rangee:empty { display: none; }
+.barre { height: 6px; border-radius: 3px; background: var(--surface); overflow: hidden; }
+.barre i { display: block; height: 100%; background: var(--accent); }
+.liste-cartes { list-style: none; margin: 0; padding: 0; }
+.cases { display: grid; gap: 4px; margin-bottom: 12px; }
+.case { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 8px 0; }
+.case input { width: 22px; height: 22px; flex: none; margin-top: 1px; }
+.sous-titre { font-size: 0.882rem; font-weight: 600; color: var(--discret); margin: 12px 0 4px; }
+
+/* § 19.12 : le clavier (ou un lecteur d'écran) voit où il est. */
+:focus-visible { outline: 3px solid var(--accent-lisible); outline-offset: 2px; border-radius: 6px; }
+/* Un lien dans un texte : une cible de 44 px de haut. */
+.carte a, .note a { display: inline-block; padding-block: 11px; }
+.plus { min-width: 44px; }
+/* Paysage sur un téléphone : le lecteur plein écran tient sans défiler. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .lecteur.ouvert { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 24px; align-items: center; padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)); }
+  .lecteur__fermer { grid-column: 1 / -1; margin-bottom: 0; }
+  .lecteur__haut { padding: 0; }
+  .lecteur__image { width: min(60vh, 40vw); }
+  .lecteur__bas { max-width: none; width: 100%; }
+  .lecteur__bas .commandes { margin-block: 4px; }
+}

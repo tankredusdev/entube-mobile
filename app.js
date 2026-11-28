@@ -1,0 +1,1426 @@
+// EnTube mobile (chantier MOBILE, refait le 19 nov.) : la télécommande et la bibliothèque du PC, sur le réseau
+// local, à la manière d'un lecteur de musique de téléphone — onglets en bas, mini-lecteur posé au-dessus, lecteur
+// plein écran qui monte d'un geste. Tout s'exécute sur le PC ; ce script lit l'API et envoie des commandes. Il ne
+// lit un média lui-même que si le PC l'a permis à cet appareil (adresse temporaire), et ne modifie rien sans
+// confirmation sur le PC.
+//
+// Réactivité : l'état du PC arrive plusieurs fois par seconde ; rien n'est reconstruit à chaque fois — le lecteur
+// est bâti une fois, puis seuls les textes, la pochette et les curseurs changent, et jamais un curseur que le doigt
+// tient. Le volume part au plus quatre fois par seconde pendant qu'on glisse, puis à la valeur finale.
+'use strict'
+
+const CLE = 'entube.jeton'
+let jeton = null
+try { jeton = localStorage.getItem(CLE) } catch (e) { jeton = null }
+// Le passage en connexion chiffrée (§ 19.2) : la page en clair a transmis son association dans la partie
+// « # » de l'adresse (jamais envoyée au réseau) ; rangée ici, elle quitte aussitôt l'adresse.
+;(() => {
+  const j = (location.hash.match(/[#&]j=([0-9a-f]{64,128})/) || [])[1]
+  if (!j || !window.isSecureContext) return
+  jeton = j
+  try { localStorage.setItem(CLE, j) } catch (e) { /* gardé pour cette visite */ }
+  history.replaceState(null, '', location.pathname)
+})()
+let textes = {}
+let capacites = null
+let lecteur = null
+// Quand le dernier état du PC est arrivé : la position avance d'elle-même entre deux envois (§ 19.6).
+let recuA = 0
+setInterval(() => { if (lecteur && !lecteur.enPause && !document.hidden) majLecteur() }, 500)
+let vueCourante = 'ecouter'
+const vignettes = new Map()
+const $ = (s) => document.querySelector(s)
+
+const T = (k, v) => {
+  let t = textes['ui.mobile.' + k] || k
+  for (const [a, b] of Object.entries(v || {})) t = t.split('{' + a + '}').join(String(b))
+  return t
+}
+const el = (tag, attrs, ...enfants) => {
+  const e = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v)
+    else if (k === 'texte') e.textContent = v
+    else e.setAttribute(k, v === true ? '' : v)
+  }
+  for (const x of enfants.flat()) if (x !== null && x !== undefined && x !== false) e.append(x instanceof Node ? x : document.createTextNode(String(x)))
+  return e
+}
+const ICONES = {
+  ecouter: 'M12 3a9 9 0 0 0-9 9v5a3 3 0 0 0 3 3h2v-7H5v-1a7 7 0 0 1 14 0v1h-3v7h2a3 3 0 0 0 3-3v-5a9 9 0 0 0-9-9z',
+  bibliotheque: 'M4 4h4v16H4zM10 4h4v16h-4zM16 5l4 1-3 14-4-1z',
+  rechercher: 'M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
+  sharo: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-7 1.7-7 4v3h14v-3c0-2.3-3.7-4-7-4zm8-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm1 2h-1.2a5.5 5.5 0 0 1 1.7 4v3H22v-3c0-2-2-3.6-4-4z',
+  reglages: 'M4 6h10v2H4zm14 0h2v2h-2zM4 11h2v2H4zm6 0h10v2H10zM4 16h10v2H4zm14 0h2v2h-2zM14 4h4v6h-4zM6 9h4v6H6zm8 5h4v6h-4z',
+  lecture: 'M8 5v14l11-7z',
+  pause: 'M7 5h4v14H7zM13 5h4v14h-4z',
+  suivant: 'M6 5l9 7-9 7zM16 5h2v14h-2z',
+  precedent: 'M18 5l-9 7 9 7zM6 5h2v14H6z',
+  aleatoire: 'M16 4h4v4h-2V7.4l-4.3 4.3-1.4-1.4L16.6 6H16zM4 6h3.6l9 10H18v-1h2v4h-4v-2h-.4l-9-10H4zm0 12h3.6l2.3-2.6 1.4 1.4L8.4 20H4z',
+  repetition: 'M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z',
+  file: 'M3 6h12v2H3zm0 5h12v2H3zm0 5h8v2H3zm14-2l5 3-5 3z',
+  appareil: 'M3 5h18v11H3zm2 2v7h14V7zM8 18h8v2H8z',
+  bas: 'M6 9l6 6 6-6',
+  volumeBas: 'M4 9h4l5-4v14l-5-4H4z',
+  volumeHaut: 'M4 9h4l5-4v14l-5-4H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z',
+  coche: 'M9 16.2l-3.5-3.5L4 14.2l5 5 11-11-1.5-1.5z',
+  telephone: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 2v16h10V4zm4 13h2v2h-2z',
+  airplay: 'M3 4h18v12h-4v-2h2V6H5v8h2v2H3zm9 9l6 7H6z'
+}
+const icone = (n) => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  s.setAttribute('viewBox', '0 0 24 24')
+  s.setAttribute('aria-hidden', 'true')
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  p.setAttribute('d', ICONES[n])
+  if (n === 'bas') { p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '2.4'); p.setAttribute('stroke-linecap', 'round') } else p.setAttribute('fill', 'currentColor')
+  s.append(p)
+  return s
+}
+const duree = (s) => {
+  if (!Number.isFinite(s) || s < 0) return '–:––'
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = Math.floor(s % 60)
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0')
+}
+const etat = (texte, ok) => {
+  const e = $('#etat')
+  e.textContent = texte
+  e.dataset.ok = ok === undefined ? '' : String(ok)
+}
+/** Des lignes grises le temps du chargement (MOBILE-UI-08). */
+const squelette = (n) => el('ul', { class: 'liste', 'aria-busy': 'true', 'aria-label': T('chargement') }, Array.from({ length: n }, () => el('li', { class: 'squelette' })))
+
+class NonAutorise extends Error {}
+
+async function api(chemin, options) {
+  const o = options || {}
+  const entetes = { Accept: 'application/json' }
+  if (jeton) entetes.Authorization = 'Bearer ' + jeton
+  if (o.corps !== undefined) entetes['Content-Type'] = 'application/json'
+  let r
+  try {
+    r = await fetch(chemin, { method: o.methode || 'GET', headers: entetes, body: o.corps === undefined ? undefined : JSON.stringify(o.corps), cache: 'no-store' })
+  } catch (e) {
+    etat(T('injoignable'), false)
+    throw new Error(T('injoignable'))
+  }
+  if (r.status === 401) throw new NonAutorise()
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.message || r.statusText)
+  return j
+}
+
+function oublierLocalement(message) {
+  jeton = null
+  if (window.EntubePorte) window.EntubePorte.oublier()
+  effacerHorsLigne()
+  try { localStorage.removeItem(CLE) } catch (e) { /* stockage indisponible */ }
+  fermerFlux()
+  fermerPages()
+  appairage(message)
+}
+// Le PC injoignable : le message, et « Réessayer » qui relance la page ou l'onglet ouvert (§ 19.12).
+const erreurVue = (e, ou) => {
+  if (e instanceof NonAutorise) return oublierLocalement(T('appairage.retire'))
+  const injoignable = e.message === T('injoignable')
+  ou.append(el('div', { class: 'note' }, el('p', { texte: e.message }),
+    injoignable ? el('button', { class: 'bouton bouton--doux', onclick: () => (pile.length ? montrerPage() : afficher(vueCourante)), texte: T('reessayer') }) : null))
+}
+
+// ── Appairage ─────────────────────────────────────────────────────────
+function nomParDefaut() {
+  const u = navigator.userAgent
+  if (/iPad/.test(u)) return 'iPad'
+  if (/iPhone/.test(u)) return 'iPhone'
+  if (/Android/.test(u)) return /Mobile/.test(u) ? 'Téléphone Android' : 'Tablette Android'
+  return 'Navigateur'
+}
+
+function appairage(message) {
+  $('#nav').hidden = true
+  $('#mini').hidden = true
+  const code = (location.hash.match(/[#&]a=([0-9a-f]{32})/) || [])[1] || (location.hash.match(/[#&]c=([0-9]{6})/) || [])[1]
+  const vue = $('#vue')
+  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('appairage.titre') }))
+  if (message) vue.append(el('p', { class: 'note', texte: message }))
+  // La page publiée (§ 19.3) ne connaît le PC que par le QR : sans lui, elle le dit.
+  const sansPc = window.EntubePorte && !window.EntubePorte.pc()
+  if (sansPc) vue.append(el('p', { class: 'note', texte: T('porte.sansPc') }))
+  if (!code || sansPc) {
+    vue.append(el('p', { texte: T('appairage.aide') }))
+    // L'application installée (écran d'accueil) n'a pas reçu le code du QR, ouvert dans le navigateur :
+    // on colle ici le lien, ou on tape le code que le PC affiche sous le QR.
+    const saisie = el('input', { class: 'champ', id: 'code', autocomplete: 'one-time-code', autocapitalize: 'off', spellcheck: 'false', placeholder: T('appairage.codePlaceholder') })
+    const suite = el('button', { class: 'bouton bouton--plein', texte: T('appairage.continuer') })
+    const aide = el('p', { class: 'discret', role: 'status' })
+    suite.addEventListener('click', () => {
+      // Un lien de la page publiée (§ 19.3) : il porte aussi le PC ; on le reprend tel quel.
+      const ancre = (saisie.value.trim().match(/#(.*)$/) || [])[1]
+      if (window.EntubePorte && ancre && /(^|&)p=[0-9a-f]{64}/.test(ancre) && /(^|&)a=[0-9a-f]{32}/.test(ancre)) {
+        history.replaceState(null, '', location.pathname + '#' + ancre)
+        window.EntubePorte.noter(location.hash)
+        return appairage()
+      }
+      const brut = saisie.value.toLowerCase()
+      // Le code court (6 chiffres), ou le lien / le long code.
+      const chiffres = brut.replace(/[^0-9]/g, '')
+      if (/^[0-9\s]+$/.test(brut.trim()) && chiffres.length === 6) {
+        history.replaceState(null, '', location.pathname + '#c=' + chiffres)
+        return appairage()
+      }
+      const c = (brut.match(/a=([0-9a-f]{32})/) || [])[1] || brut.replace(/[^0-9a-f]/g, '')
+      if (!/^[0-9a-f]{32}$/.test(c)) { aide.textContent = T('appairage.codeInvalide'); return }
+      history.replaceState(null, '', location.pathname + '#a=' + c)
+      appairage()
+    })
+    vue.append(el('label', { for: 'code', class: 'discret', texte: T('appairage.code') }), saisie, el('p', {}, suite), aide)
+    return
+  }
+  const champ = el('input', { class: 'champ', id: 'nom', maxlength: '60', value: nomParDefaut(), autocomplete: 'off' })
+  const info = el('p', { class: 'discret', role: 'status' })
+  const bouton = el('button', { class: 'bouton bouton--plein', texte: T('appairage.associer') })
+  bouton.addEventListener('click', async () => {
+    bouton.disabled = true
+    try {
+      const { demande } = await api('/api/v1/appairage', { methode: 'POST', corps: { code, nom: champ.value } })
+      // Le code ne sert qu'une fois : il quitte l'adresse.
+      history.replaceState(null, '', '/')
+      info.textContent = T('appairage.attente')
+      for (let k = 0; k < 200; k++) {
+        await new Promise((ok) => setTimeout(ok, 1500))
+        const r = await api('/api/v1/appairage/' + demande)
+        if (r.etat === 'acceptee' && r.jeton) {
+          jeton = r.jeton
+          try { localStorage.setItem(CLE, jeton) } catch (e) { /* gardé pour cette visite */ }
+          return demarrer()
+        }
+        if (r.etat === 'refusee') return appairage(T('appairage.refusee'))
+        if (r.etat === 'expiree' || r.etat === 'acceptee') return appairage(T('appairage.expiree'))
+      }
+      appairage(T('appairage.expiree'))
+    } catch (e) {
+      info.textContent = e.message
+      bouton.disabled = false
+    }
+  })
+  vue.append(el('label', { for: 'nom', class: 'discret', texte: T('appairage.nom') }), champ, el('p', {}, bouton), info)
+}
+
+// ── Flux d'état (SSE), avec reprise ───────────────────────────────────
+let source = null
+let attente = 2000
+let reprise = null
+function fermerFlux() {
+  if (source) source.close()
+  source = null
+  clearTimeout(reprise)
+}
+function reprendre() {
+  fermerFlux()
+  etat(T('reconnexion'), false)
+  reprise = setTimeout(ouvrirFlux, attente)
+  attente = Math.min(attente * 2, 30000)
+}
+async function ouvrirFlux() {
+  fermerFlux()
+  try {
+    const { ticket } = await api('/api/v1/flux', { methode: 'POST', corps: {} })
+    source = new EventSource('/api/v1/flux?ticket=' + encodeURIComponent(ticket))
+    source.addEventListener('open', () => {
+      attente = 2000
+      etat(T('connecte'), true)
+      // Par la page publiée (§ 19.3) : « À la maison » ou « À distance », d'après le chemin pris.
+      if (window.EntubePorte) window.EntubePorte.chemin().then((c) => { if (c && source) etat(T('porte.' + c), true) })
+    })
+    source.addEventListener('lecteur', (ev) => {
+      let l = null
+      try { l = JSON.parse(ev.data) } catch (e) { l = null }
+      // Un état plus ancien que le nôtre (même session du PC) est écarté (§ 19.6).
+      if (l && lecteur && l.session && l.session === lecteur.session && (l.rev || 0) <= (lecteur.rev || 0)) return
+      lecteur = l
+      recuA = performance.now()
+      majLecteur()
+    })
+    source.addEventListener('error', reprendre)
+  } catch (e) {
+    if (e instanceof NonAutorise) return oublierLocalement(T('appairage.retire'))
+    reprendre()
+  }
+}
+// Le téléphone revient de veille ou retrouve le Wi-Fi : on reprend tout de suite.
+window.addEventListener('online', () => { if (jeton && capacites) { attente = 2000; ouvrirFlux() } })
+document.addEventListener('visibilitychange', () => { if (!document.hidden && jeton && capacites && !source) { attente = 2000; ouvrirFlux() } })
+
+// ── Vignettes : chargées avec le jeton, gardées pour la visite ─────────
+const observateur = 'IntersectionObserver' in window ? new IntersectionObserver((entrees) => {
+  for (const x of entrees) if (x.isIntersecting) { observateur.unobserve(x.target); chargerVignette(x.target) }
+}, { rootMargin: '300px' }) : null
+function urlVignette(id) {
+  if (!vignettes.has(id)) {
+    vignettes.set(id, fetch('/api/v1/vignette/' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + jeton } }).then((r) => (r.ok ? r.blob() : null)).then((b) => (b ? URL.createObjectURL(b) : null)).catch(() => null))
+  }
+  return vignettes.get(id)
+}
+async function chargerVignette(img) {
+  const url = await urlVignette(img.dataset.id)
+  if (url && img.dataset.id) img.src = url
+}
+/** Une image de pochette ; `id` : un morceau qui a une vignette (sinon, un aplat). */
+function vignette(id, classe) {
+  const img = el('img', { class: classe, alt: '', 'data-id': id || '', decoding: 'async' })
+  if (id) {
+    if (observateur) observateur.observe(img)
+    else chargerVignette(img)
+  }
+  return img
+}
+
+const commande = (corps) => api('/api/v1/lecteur', { methode: 'POST', corps }).catch((e) => (e instanceof NonAutorise ? oublierLocalement(T('appairage.retire')) : etat(e.message, false)))
+const lire = (ids, depuis) => commande({ action: 'lire', ids, depuis: depuis || null })
+const melanger = (ids) => {
+  const l = [...ids]
+  for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]] }
+  return lire(l)
+}
+
+/** Une ligne de titre : pochette, titre, artiste · album ; un toucher le lit (avec la suite de `liste`). */
+function ligne(e, liste) {
+  return el('li', {}, el('button', { class: 'ligne', onclick: () => (liste && capacites.modules.lecteur ? lire(liste.map((x) => x.id), e.id) : ouvrirFiche(e.id)) },
+    vignette(e.vignette ? e.id : null, e.genre === 'video' ? 'vignette vignette--video' : 'vignette'),
+    el('span', {}, el('b', { texte: e.titre || '—' }), el('small', { texte: [e.artiste, e.album, e.annee].filter(Boolean).join(' · ') }))),
+  el('button', { class: 'plus', 'aria-label': T('fiche.titre'), onclick: () => ouvrirFiche(e.id) }, '⋯'))
+}
+const tuileAlbum = (a) => el('button', { class: 'tuile', onclick: () => ouvrirAlbum(a.artiste, a.album) },
+  vignette(a.vignette, 'tuile__image'), el('b', { texte: a.album }), el('small', { texte: [a.artiste, a.annee].filter(Boolean).join(' · ') }))
+
+// ── Écoute hors connexion (cahier v1.8 § 19.9) ─────────────────────────
+// Les fichiers d'origine, copiés tels quels (aucune conversion), avec titre, artiste, album et pochette,
+// rangés dans le stockage de l'application (IndexedDB). Le fichier du PC n'est jamais touché. Un fichier
+// incomplet n'est jamais gardé. Un téléphone retiré sur le PC perd ses copies à la reconnexion suivante.
+const HL = { bd: null, liste: [], encours: new Map(), erreur: '', maj: null }
+// Au-delà, une application web sur iPhone ne tient pas un fichier de façon sûre (mémoire, quota).
+const TAILLE_MAX_HL = 1.5 * 1024 * 1024 * 1024
+function bdHorsLigne() {
+  if (!HL.bd) {
+    HL.bd = new Promise((ok, ko) => {
+      const r = indexedDB.open('entube-hors-ligne', 1)
+      r.onupgradeneeded = () => { r.result.createObjectStore('elements', { keyPath: 'id' }); r.result.createObjectStore('fichiers') }
+      r.onsuccess = () => ok(r.result)
+      r.onerror = () => ko(r.error)
+    })
+  }
+  return HL.bd
+}
+async function txHL(magasins, mode, f) {
+  const bd = await bdHorsLigne()
+  return new Promise((ok, ko) => {
+    const t = bd.transaction(magasins, mode)
+    const req = f(t)
+    t.oncomplete = () => ok(req && 'result' in req ? req.result : undefined)
+    t.onerror = () => ko(t.error)
+    t.onabort = () => ko(t.error || new Error('abort'))
+  })
+}
+async function listeHorsLigne() {
+  HL.liste = ((await txHL(['elements'], 'readonly', (t) => t.objectStore('elements').getAll()).catch(() => [])) || []).sort((a, b) => (a.artiste || '').localeCompare(b.artiste || '') || (a.album || '').localeCompare(b.album || '') || (a.piste || 0) - (b.piste || 0))
+  return HL.liste
+}
+const fichierHorsLigne = (id) => txHL(['fichiers'], 'readonly', (t) => t.objectStore('fichiers').get(id)).catch(() => null)
+const supprimerHorsLigne = async (id) => { await txHL(['elements', 'fichiers'], 'readwrite', (t) => { t.objectStore('elements').delete(id); t.objectStore('fichiers').delete(id) }).catch(() => null); await listeHorsLigne() }
+async function effacerHorsLigne() {
+  try { (await bdHorsLigne()).close() } catch (e) { /* rien à fermer */ }
+  HL.bd = null
+  HL.liste = []
+  try { indexedDB.deleteDatabase('entube-hors-ligne') } catch (e) { /* stockage indisponible */ }
+}
+const octets = (n) => (n >= 1e9 ? (n / 1e9).toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: 1 }) + ' Go' : n >= 1e6 ? Math.round(n / 1e6) + ' Mo' : Math.round(n / 1e3) + ' Ko')
+function majHorsLigne() {
+  // Au plus quatre fois par seconde : la rubrique se redessine si elle est ouverte.
+  if (HL.maj) return
+  HL.maj = setTimeout(() => { HL.maj = null; if (vueCourante === 'bibliotheque' && rayon === 'horsLigne') rendreHorsLigne($('#vue .hors-ligne')) }, 250)
+}
+async function dataUrlVignette(id) {
+  const b = await fetch('/api/v1/vignette/' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + jeton } }).then((x) => (x.ok ? x.blob() : null)).catch(() => null)
+  if (!b) return null
+  return new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => ok(null); f.readAsDataURL(b) })
+}
+/** Télécharge ces titres sur le téléphone, l'un après l'autre ; ceux déjà là sont passés. */
+async function telechargerIci(titres) {
+  await listeHorsLigne()
+  HL.erreur = ''
+  for (const x of titres) {
+    if (HL.liste.some((e) => e.id === x.id) || HL.encours.has(x.id)) continue
+    HL.encours.set(x.id, { titre: x.titre, fait: 0, total: 0 })
+  }
+  majHorsLigne()
+  for (const x of titres) {
+    if (!HL.encours.has(x.id) || HL.encours.get(x.id).fait) continue
+    try {
+      const m = await api('/api/v1/media/' + encodeURIComponent(x.id), { methode: 'POST', corps: {} })
+      const rep = await fetch(m.url, { cache: 'no-store' })
+      if (!rep.ok) throw new Error(rep.statusText || String(rep.status))
+      const total = Number(rep.headers.get('content-length')) || 0
+      if (total > TAILLE_MAX_HL) throw new Error(T('horsLigne.tropGros', { taille: octets(total) }))
+      const flux = rep.body.getReader()
+      const morceaux = []
+      let fait = 0
+      for (;;) {
+        const { done, value } = await flux.read()
+        if (done) break
+        morceaux.push(value)
+        fait += value.length
+        HL.encours.set(x.id, { titre: x.titre, fait, total })
+        majHorsLigne()
+      }
+      // Jamais un fichier incomplet présenté comme jouable.
+      if (total && fait !== total) throw new Error(T('horsLigne.incomplet', { titre: x.titre || '—' }))
+      const blob = new Blob(morceaux, { type: rep.headers.get('content-type') || 'application/octet-stream' })
+      const image = x.vignette ? await dataUrlVignette(x.id) : null
+      await txHL(['elements', 'fichiers'], 'readwrite', (t) => {
+        t.objectStore('fichiers').put(blob, x.id)
+        t.objectStore('elements').put({ id: x.id, titre: x.titre || '', artiste: x.artiste || '', album: x.album || '', piste: x.piste || 0, duree: x.duree || 0, genre: m.genre || 'audio', taille: blob.size, image, le: Date.now() })
+      })
+    } catch (e) {
+      if (e instanceof NonAutorise) return oublierLocalement(T('appairage.retire'))
+      HL.erreur = e && e.name === 'QuotaExceededError' ? T('horsLigne.plein') : (e.message || String(e))
+    } finally {
+      HL.encours.delete(x.id)
+      await listeHorsLigne()
+      majHorsLigne()
+    }
+  }
+}
+/** La rubrique « Sur ce téléphone » : place, téléchargements en cours, titres gardés. */
+async function rendreHorsLigne(c) {
+  if (!c) return
+  const l = await listeHorsLigne()
+  const place = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null
+  const durable = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted().catch(() => false) : false
+  const total = l.reduce((n, e) => n + (e.taille || 0), 0)
+  const enCours = [...HL.encours.values()]
+  c.replaceChildren(...[
+    el('p', { class: 'discret', texte: T('horsLigne.resume', { n: l.length, taille: octets(total) }) + (place && place.quota ? ' · ' + T('horsLigne.libre', { libre: octets(Math.max(0, place.quota - place.usage)) }) : '') }),
+    !durable && navigator.storage && navigator.storage.persist ? el('p', {}, el('button', { class: 'bouton', onclick: async () => { await navigator.storage.persist().catch(() => false); rendreHorsLigne(c) }, texte: T('horsLigne.garder') })) : null,
+    HL.erreur ? el('p', { class: 'note', texte: HL.erreur }) : null,
+    enCours.length ? el('ul', { class: 'liste' }, enCours.map((x) => el('li', { class: 'ligne' }, el('span', {}, el('b', { texte: x.titre || '—' }), el('small', { texte: x.total ? T('horsLigne.progression', { pct: Math.round((x.fait / x.total) * 100), taille: octets(x.total) }) : T('horsLigne.attente') }))))) : null,
+    l.length
+      ? el('ul', { class: 'liste' }, l.map((e, i) => el('li', {},
+          el('button', { class: 'ligne', onclick: () => passerIci(e.id, 0, i, l) },
+            e.image ? el('img', { class: 'vignette', src: e.image, alt: '' }) : el('span', { class: 'vignette' }),
+            el('span', {}, el('b', { texte: e.titre || '—' }), el('small', { texte: [e.artiste, e.album, octets(e.taille || 0)].filter(Boolean).join(' · ') }))),
+          el('button', { class: 'plus', 'aria-label': T('horsLigne.supprimer'), onclick: async () => { await supprimerHorsLigne(e.id); rendreHorsLigne(c) } }, '✕'))))
+      : enCours.length ? null : el('p', { class: 'discret', texte: T('horsLigne.vide') }),
+  ].filter(Boolean))
+}
+/** Le PC ne répond pas, mais des titres sont sur le téléphone : ils restent écoutables. */
+function modeHorsConnexion() {
+  $('#nav').hidden = true
+  if (!L.titre) construireLecteur()
+  const c = el('div', { class: 'hors-ligne' })
+  $('#vue').replaceChildren(el('h1', { class: 'titre-page', texte: T('horsLigne.titre') }), el('p', { class: 'note', texte: T('horsLigne.injoignable') }), c)
+  rendreHorsLigne(c)
+}
+
+// ── Les onglets ───────────────────────────────────────────────────────
+async function vueEcouter() {
+  const vue = $('#vue')
+  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.ecouter') }))
+  if (!capacites.modules.bibliotheque) return
+  vue.append(el('h2', { class: 'titre-section', texte: T('accueil.albums') }))
+  const grille = el('div', { class: 'carrousel' })
+  vue.append(grille, squelette(2))
+  try {
+    const albums = await api('/api/v1/albums')
+    vue.querySelector('[aria-busy]')?.remove()
+    for (const a of albums.slice(-24).reverse()) grille.append(tuileAlbum(a))
+    if (!albums.length) grille.replaceWith(el('p', { class: 'discret', texte: T('biblio.aucun') }))
+  } catch (e) {
+    vue.querySelector('[aria-busy]')?.remove()
+    erreurVue(e, vue)
+  }
+}
+
+let rayon = 'artistes'
+async function vueBibliotheque() {
+  const vue = $('#vue')
+  const rayons = ['artistes', 'albums', 'titres', 'videos', ...(capacites.modules.streaming || HL.liste.length ? ['horsLigne'] : [])]
+  const segments = el('div', { class: 'segments', role: 'tablist' }, rayons.map((r) => el('button', { role: 'tab', 'aria-selected': String(rayon === r), onclick: () => { rayon = r; vueBibliotheque() }, texte: T('biblio.' + r) })))
+  const corps = el('div', {}, squelette(6))
+  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.bibliotheque') }), segments, corps)
+  try {
+    if (rayon === 'artistes') {
+      const l = await api('/api/v1/artistes')
+      corps.replaceChildren(l.length ? el('ul', { class: 'liste' }, l.map((a) => el('li', {}, el('button', { class: 'ligne', onclick: () => ouvrirArtiste(a.nom) },
+        vignette(a.vignette, 'vignette vignette--ronde'),
+        el('span', {}, el('b', { texte: a.nom }), el('small', { texte: T('artiste.nombres', { albums: a.albums, titres: a.titres }) })))))) : el('p', { class: 'discret', texte: T('biblio.aucun') }))
+    } else if (rayon === 'albums') {
+      const l = await api('/api/v1/albums')
+      corps.replaceChildren(l.length ? el('div', { class: 'grille' }, l.map(tuileAlbum)) : el('p', { class: 'discret', texte: T('biblio.aucun') }))
+    } else if (rayon === 'horsLigne') {
+      corps.className = 'hors-ligne'
+      await rendreHorsLigne(corps)
+    } else await listeTitres(corps, rayon === 'videos' ? 'video' : 'audio')
+  } catch (e) {
+    corps.replaceChildren()
+    erreurVue(e, corps)
+  }
+}
+
+/** Les titres (ou les vidéos), par pages de 60. */
+async function listeTitres(corps, genre) {
+  let numero = 0
+  const total = el('p', { class: 'discret', role: 'status' })
+  const liste = el('ul', { class: 'liste' })
+  const plus = el('button', { class: 'bouton', hidden: true, texte: T('biblio.plus') })
+  corps.replaceChildren(total, liste, el('p', {}, plus))
+  async function remplir() {
+    const p = await api('/api/v1/bibliotheque?genre=' + genre + '&page=' + numero)
+    total.textContent = p.total ? T('biblio.total', { n: p.total }) : T('biblio.aucun')
+    for (const e of p.elements) liste.append(ligne(e, null))
+    plus.hidden = (numero + 1) * p.taille >= p.total
+  }
+  plus.addEventListener('click', () => { numero++; remplir().catch((e) => erreurVue(e, corps)) })
+  await remplir()
+}
+
+let recherche = ''
+let minuterie = null
+function vueRechercher() {
+  const vue = $('#vue')
+  const champ = el('input', { class: 'champ champ--recherche', type: 'search', placeholder: T('biblio.chercher'), value: recherche, 'aria-label': T('biblio.chercher'), enterkeyhint: 'search' })
+  const resultats = el('div')
+  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.rechercher') }), champ, resultats)
+  const chercher = async () => {
+    recherche = champ.value
+    if (recherche.trim().length < 2) return resultats.replaceChildren()
+    resultats.replaceChildren(squelette(4))
+    try {
+      // La recherche unifiée (MOBILE-UI-03) : artistes, personnes, puis titres.
+      const r = await api('/api/v1/recherche?q=' + encodeURIComponent(recherche))
+      resultats.replaceChildren()
+      if (r.artistes.length) resultats.append(el('h2', { class: 'titre-section', texte: T('recherche.artistes') }), el('div', { class: 'puces' }, r.artistes.map((a) => el('button', { class: 'puce', onclick: () => ouvrirArtiste(a.nom) }, a.nom + ' · ' + a.titres))))
+      if (r.personnes.length) resultats.append(el('h2', { class: 'titre-section', texte: T('recherche.personnes') }), el('div', { class: 'puces' }, r.personnes.map((p) => el('button', { class: 'puce', onclick: () => ouvrirPersonne(p.wikidata) }, p.nom))))
+      resultats.append(el('h2', { class: 'titre-section', texte: T('recherche.titres') }), r.total ? el('ul', { class: 'liste' }, r.elements.map((e) => ligne(e, null))) : el('p', { class: 'discret', texte: T('biblio.aucun') }))
+    } catch (e) {
+      resultats.replaceChildren()
+      erreurVue(e, resultats)
+    }
+  }
+  champ.addEventListener('input', () => {
+    clearTimeout(minuterie)
+    // Recherche différée : une requête quand on s'arrête de taper.
+    minuterie = setTimeout(chercher, 300)
+  })
+  if (recherche) chercher()
+  setTimeout(() => champ.focus(), 50)
+}
+
+function vueReglages() {
+  const a = capacites.appareil
+  const droits = a.scopes.map((s) => T('droit.' + s.replace('.', '_'))).join(', ')
+  const oublier = el('button', { class: 'bouton', texte: T('reglages.oublier') })
+  oublier.addEventListener('click', async () => {
+    if (!confirm(T('reglages.oublierConfirmer'))) return
+    await api('/api/v1/oublier', { methode: 'POST', corps: {} }).catch(() => null)
+    oublierLocalement(null)
+  })
+  $('#vue').replaceChildren(
+    el('h1', { class: 'titre-page', texte: T('nav.reglages') }),
+    el('div', { class: 'carte' }, el('b', { texte: a.nom }), el('p', { class: 'discret', texte: T('reglages.droits', { droits }) }), oublier),
+    carteConnexion(),
+    carteDisponibilite(),
+    carteHttps(),
+    carteInstallation(),
+    window.isSecureContext ? null : el('p', { class: 'note', texte: T('reglages.http') }))
+  remplirChemin()
+}
+
+/** « Connexion » (§ 19.12) : à quel PC, chiffrée ou non, la version d'EnTube, et un test de rapidité. */
+function carteConnexion() {
+  const resultat = el('p', { class: 'discret', role: 'status', 'aria-live': 'polite' })
+  const tester = el('button', { class: 'bouton bouton--doux', texte: T('connexion.tester') })
+  tester.addEventListener('click', async () => {
+    tester.disabled = true
+    const mesures = []
+    try {
+      for (let k = 0; k < 5; k++) {
+        const t0 = performance.now()
+        await api('/api/v1/capacites')
+        mesures.push(performance.now() - t0)
+      }
+      mesures.sort((a, b) => a - b)
+      resultat.textContent = T('connexion.resultat', { mediane: Math.round(mesures[2]), pire: Math.round(mesures[4]) })
+    } catch (e) {
+      resultat.textContent = e.message
+    } finally {
+      tester.disabled = false
+    }
+  })
+  return el('div', { class: 'carte' },
+    el('b', { texte: T('connexion.titre') }),
+    el('ul', { class: 'dispo__liste' },
+      window.EntubePorte ? null : el('li', { class: 'dispo__ok', texte: T('connexion.pc', { adresse: location.host }) }),
+      window.EntubePorte ? el('li', { class: 'dispo__ok', id: 'chemin', texte: T('porte.recherche') }) : null,
+      el('li', { class: window.isSecureContext ? 'dispo__ok' : 'dispo__non', texte: T(window.isSecureContext ? 'connexion.chiffree' : 'connexion.enClair') }),
+      capacites.entube ? el('li', { class: 'dispo__ok', texte: T('connexion.version', { version: capacites.entube }) }) : null,
+      el('li', { class: navigator.onLine ? 'dispo__ok' : 'dispo__non', texte: T(navigator.onLine ? 'connexion.reseau' : 'connexion.sansReseau') })),
+    tester, resultat)
+}
+// Le chemin de la liaison (§ 19.3), rempli dès qu'il est connu.
+function remplirChemin() {
+  if (!window.EntubePorte) return
+  window.EntubePorte.chemin().then((c) => { const li = $('#chemin'); if (li && c) li.textContent = T('porte.detail.' + c) })
+}
+
+/**
+ * « Ce PC » (§ 19.5) : ce qui est joignable, chaque chose à part — EnTube ouvert ou en arrière-plan,
+ * ce que fait la fermeture de sa fenêtre, le démarrage avec Windows, et chaque disque de la
+ * bibliothèque. Le PC éteint ou injoignable se voit sans lui : l'application passe hors connexion.
+ */
+function carteDisponibilite() {
+  const carte = el('div', { class: 'carte dispo' }, el('b', { texte: T('pc.titre') }), el('p', { class: 'discret', texte: T('chargement') }))
+  api('/api/v1/disponibilite').then((d) => {
+    if (!d || d.fermeture === undefined) return carte.remove()
+    const ligne = (ok, texte) => el('li', { class: ok ? 'dispo__ok' : 'dispo__non', texte })
+    const disques = (d.disques || []).map((x) => ligne(x.present, T(x.present ? 'pc.disque' : 'pc.disqueAbsent', { racine: x.racine, nom: x.nom || '' })))
+    carte.replaceChildren(
+      el('b', { texte: T('pc.titre') }),
+      el('ul', { class: 'dispo__liste' },
+        ligne(true, T(d.fenetreOuverte ? 'pc.fenetre' : 'pc.arrierePlan')),
+        ligne(d.fermeture === 'tray', T(d.fermeture === 'tray' ? 'pc.fermetureGarde' : d.fermeture === 'ask' ? 'pc.fermetureDemande' : 'pc.fermetureQuitte')),
+        ligne(d.demarrageSession, T(d.demarrageSession ? 'pc.demarrage' : 'pc.sansDemarrage')),
+        ...disques),
+      d.fermeture === 'tray' && d.demarrageSession ? null : el('p', { class: 'discret', texte: T('pc.conseil') }))
+  }).catch(() => carte.remove())
+  return carte
+}
+
+/** En clair, alors que le PC offre la connexion chiffrée : installer son autorité, puis y passer (§ 19.2). */
+function carteHttps() {
+  if (window.isSecureContext || !capacites.https) return null
+  return el('div', { class: 'carte' },
+    el('b', { texte: T('https.titre') }),
+    el('p', { texte: T('https.aide') }),
+    el('ol', {}, el('li', {}, el('a', { href: capacites.https.certificat, texte: T('https.etape1') })),
+      el('li', {}, el('a', { href: capacites.https.url + '#j=' + jeton, texte: T('https.etape2') }))),
+    el('p', { class: 'discret', texte: T('https.installer') }))
+}
+
+// ── L'application installée (§ 19.2) ──
+// Chrome (Android) propose l'installation quand la page le permet : on garde l'invitation pour un bouton.
+let invitation = null
+window.addEventListener('beforeinstallprompt', (ev) => {
+  ev.preventDefault()
+  invitation = ev
+  if (vueCourante === 'reglages') vueReglages()
+})
+const installee = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true
+const surIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+function carteInstallation() {
+  const c = el('div', { class: 'carte' }, el('b', { texte: T('installer.titre') }))
+  if (installee()) {
+    c.append(el('p', { class: 'discret', texte: T('installer.installee') }))
+    return c
+  }
+  if (invitation) {
+    c.append(el('p', {}, el('button', { class: 'bouton bouton--plein', texte: T('installer.bouton'), onclick: async () => { invitation.prompt(); await invitation.userChoice.catch(() => null); invitation = null; vueReglages() } })))
+  } else {
+    c.append(el('p', { texte: T(surIos() ? 'installer.ios' : 'installer.android') }))
+  }
+  // L'application installée garde ses propres données (iPhone) : on l'associe une fois depuis elle.
+  c.append(el('p', { class: 'discret', texte: T('installer.associer') }))
+  return c
+}
+
+
+// ── Les pages par-dessus : fiche, personne, artiste, album (une pile, « Retour » remonte) ──
+const pile = []
+function fermerPages() {
+  pile.length = 0
+  const f = $('#fiche')
+  f.hidden = true
+  f.replaceChildren()
+}
+async function montrerPage() {
+  const f = $('#fiche')
+  const rendu = pile.at(-1)
+  if (!rendu) return fermerPages()
+  f.hidden = false
+  f.scrollTop = 0
+  const retour = el('button', { class: 'retour', onclick: () => history.back(), texte: '‹ ' + T('fiche.retour') })
+  const corps = el('div', {}, squelette(4))
+  f.replaceChildren(retour, corps)
+  try {
+    await rendu(corps)
+  } catch (e) {
+    corps.replaceChildren()
+    erreurVue(e, corps)
+  }
+  const titre = f.querySelector('h1')
+  f.setAttribute('aria-label', titre ? titre.textContent : T('fiche.titre'))
+  // Le focus va dans la page ouverte : un lecteur d'écran la lit depuis son début.
+  retour.focus({ preventScroll: true })
+}
+const ouvrirPage = (rendu) => { pile.push(rendu); history.pushState({ entube: 'page' }, ''); montrerPage() }
+// Le bouton Retour du téléphone (§ 19.2) : il referme le lecteur, puis remonte la pile des pages.
+window.addEventListener('popstate', () => {
+  if (!$('#lecteur').hidden) return fermerLecteur(true)
+  if (pile.length) { pile.pop(); montrerPage() }
+})
+const ouvrirFiche = (id) => ouvrirPage((c) => rendreFiche(c, id))
+const ouvrirPersonne = (q) => ouvrirPage((c) => rendrePersonne(c, q))
+const ouvrirArtiste = (nom) => {
+  // Depuis le lecteur : la page de l'artiste prend sa place dans l'historique (Retour revient avant).
+  const depuisLecteur = !$('#lecteur').hidden && history.state && history.state.entube === 'lecteur'
+  fermerLecteur(true)
+  if (!depuisLecteur) return ouvrirPage((c) => rendreArtiste(c, nom))
+  pile.push((c) => rendreArtiste(c, nom))
+  history.replaceState({ entube: 'page' }, '')
+  montrerPage()
+}
+const ouvrirAlbum = (artiste, album) => ouvrirPage((c) => rendreAlbum(c, artiste, album))
+
+function bio(b) {
+  if (!b) return null
+  return el('div', {}, el('p', { texte: b.texte }), el('p', { class: 'discret' }, T('bio.source', { licence: b.licence }), ' ', b.page ? el('a', { href: b.page, target: '_blank', rel: 'noopener noreferrer', texte: 'Wikipédia' }) : null))
+}
+/** Lecture et Aléatoire, comme en tête d'un album. */
+const boutonsLecture = (ids) => (capacites.modules.lecteur && ids.length
+  ? el('div', { class: 'rangee rangee--egale' },
+    el('button', { class: 'bouton bouton--doux', onclick: () => lire(ids) }, icone('lecture'), T('album.lecture')),
+    el('button', { class: 'bouton bouton--doux', onclick: () => melanger(ids) }, icone('aleatoire'), T('album.aleatoire')))
+  : null)
+
+async function rendreAlbum(c, artiste, nom) {
+  const titres = await api('/api/v1/album?artiste=' + encodeURIComponent(artiste) + '&nom=' + encodeURIComponent(nom))
+  const ids = titres.map((x) => x.id)
+  const premier = titres.find((x) => x.vignette)
+  const total = titres.reduce((s, x) => s + (x.duree || 0), 0)
+  const plusieursDisques = new Set(titres.map((x) => x.disque || 0)).size > 1
+  c.replaceChildren(...[
+    el('div', { class: 'album-tete' }, vignette(premier ? premier.id : null, 'album-tete__image'),
+      el('h1', { class: 'album-tete__titre', texte: nom }),
+      el('button', { class: 'lien album-tete__artiste', onclick: () => ouvrirArtiste(artiste), texte: artiste }),
+      el('p', { class: 'discret', texte: [titres[0] && titres[0].annee, T('album.duree', { n: titres.length, duree: duree(total) })].filter(Boolean).join(' · ') })),
+    boutonsLecture(ids),
+    boutonPartager({ genre: 'album', artiste, album: nom }),
+    capacites.modules.streaming
+      ? el('p', {}, el('button', { class: 'bouton', onclick: (ev) => { ev.currentTarget.disabled = true; ev.currentTarget.textContent = T('horsLigne.lance'); telechargerIci(titres.map((x) => ({ ...x, album: x.album || nom }))) }, texte: T('horsLigne.telechargerAlbum') }))
+      : null,
+    el('ol', { class: 'pistes' }, titres.map((x, i) => el('li', {}, el('button', { class: 'piste', 'data-id': x.id, onclick: () => (capacites.modules.lecteur ? lire(ids, x.id) : ouvrirFiche(x.id)) },
+      el('span', { class: 'piste__num', texte: (plusieursDisques && x.disque ? x.disque + '-' : '') + (x.piste || i + 1) }),
+      el('span', { class: 'piste__titre' }, el('b', { texte: x.titre || '—' }), x.artiste && x.artiste !== artiste ? el('small', { texte: x.artiste }) : null),
+      el('span', { class: 'piste__duree', texte: duree(x.duree) })),
+    el('button', { class: 'plus', 'aria-label': T('fiche.titre'), onclick: () => ouvrirFiche(x.id) }, '⋯'))))].filter(Boolean))
+  majEnLecture()
+}
+
+async function rendreArtiste(c, nom) {
+  const [a, albums] = await Promise.all([api('/api/v1/artiste?nom=' + encodeURIComponent(nom)), api('/api/v1/albums?artiste=' + encodeURIComponent(nom)).catch(() => [])])
+  const f = a.fiche
+  const ids = a.titres.map((x) => x.id)
+  c.replaceChildren(...[
+    el('div', { class: 'artiste-tete' }, f && f.photo ? el('img', { class: 'artiste-tete__image', src: f.photo.image, alt: '' }) : vignette(albums[0] && albums[0].vignette, 'artiste-tete__image'),
+      el('h1', { class: 'artiste-tete__nom', texte: (f && f.nom) || a.nom }),
+      f ? el('p', { class: 'discret', texte: [f.zone, f.debut ? f.debut + (f.fin ? '–' + f.fin : '') : null, (f.genres || []).slice(0, 3).join(', ')].filter(Boolean).join(' · ') }) : null),
+    boutonsLecture(ids),
+    boutonPartager({ genre: 'artiste', artiste: a.nom })].filter(Boolean))
+  if (albums.length) c.append(el('h2', { class: 'titre-section', texte: T('artiste.albums') }), el('div', { class: 'carrousel' }, albums.map(tuileAlbum)))
+  if (a.titres.length) c.append(el('h2', { class: 'titre-section', texte: T('artiste.titres') + ' · ' + a.titres.length }), el('ul', { class: 'liste' }, a.titres.slice(0, 50).map((e) => ligne(e, a.titres))))
+  if (f) {
+    if (f.description) c.append(el('h2', { class: 'titre-section', texte: T('artiste.apropos') }), el('p', { texte: f.description }))
+    c.append(bio(f.bio) || '')
+    const noms = (l) => el('div', { class: 'puces' }, l.map((m) => el('span', { class: 'puce puce--fixe', texte: m.nom + (m.debut ? ' · ' + m.debut + (m.fin ? '–' + m.fin : '') : '') })))
+    if ((f.membres || []).length) c.append(el('h2', { class: 'titre-section', texte: T('artiste.membres') }), noms(f.membres))
+    if ((f.groupes || []).length) c.append(el('h2', { class: 'titre-section', texte: T('artiste.groupes') }), noms(f.groupes))
+    if ((f.clips || []).length) c.append(el('h2', { class: 'titre-section', texte: T('artiste.clips') }), el('ul', { class: 'credits' }, f.clips.slice(0, 12).map((x) => el('li', {}, el('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', texte: (x.annee ? x.annee + ' · ' : '') + x.titre })))))
+    c.append(el('p', { class: 'discret', texte: T('fiche.source', { source: f.source || 'MusicBrainz', licence: 'CC0' }) }))
+  } else c.append(el('p', { class: 'discret', texte: T('artiste.nonIdentifie') }))
+  majEnLecture()
+}
+
+async function rendreFiche(c, id) {
+  const e = await api('/api/v1/element/' + encodeURIComponent(id))
+  const info = el('p', { class: 'discret', role: 'status' })
+  const lecteurIci = el('div')
+  const lireB = capacites.modules.lecteur ? el('button', { class: 'bouton bouton--plein', disabled: !e.disponible, onclick: () => commande({ action: 'lire', ids: [id] }).then(() => { info.textContent = T('fiche.lance') }), texte: T('fiche.lire') }) : null
+  const file = capacites.modules.lecteur ? el('button', { class: 'bouton', disabled: !e.disponible, onclick: () => commande({ action: 'ajouter', ids: [id] }).then(() => { info.textContent = T('fiche.ajoute') }), texte: T('fiche.file') }) : null
+  const ici = e.lisibleIci && e.disponible ? el('button', { class: 'bouton', onclick: () => lireIci(id, e.genre, lecteurIci, info), texte: T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter') }) : null
+  const artiste = e.artiste ? el('button', { class: 'lien', onclick: () => ouvrirArtiste(e.artiste), texte: e.artiste }) : null
+  // Sans valeurs nulles : replaceChildren écrirait « null » en texte.
+  c.replaceChildren(...[
+    el('div', { class: 'entete' }, vignette(e.vignette ? e.id : null, ''),
+      el('div', {}, el('h2', { texte: (e.oeuvre && e.oeuvre.titre) || e.titre || '—' }), el('p', { class: 'discret' }, artiste, artiste ? ' · ' : '', [e.album, (e.oeuvre && e.oeuvre.annee) || e.annee, e.duree ? duree(e.duree) : null].filter(Boolean).join(' · ')))),
+    !e.disponible ? el('p', { class: 'note', texte: T('fiche.absent') }) : null,
+    el('div', { class: 'rangee' }, lireB, file, ici), info, lecteurIci].filter(Boolean))
+  if (capacites.modules.edition) {
+    const favori = el('button', { class: 'bouton', onclick: () => api('/api/v1/favori/' + encodeURIComponent(id), { methode: 'POST', corps: {} }).then(() => { info.textContent = T('fiche.favoriFait') }, (x) => { info.textContent = x.message }), texte: T('fiche.favori') })
+    const modifier = el('button', { class: 'bouton', onclick: () => formulaireInfos(c, id, e, info), texte: T('fiche.modifier') })
+    c.append(el('div', { class: 'rangee' }, favori, modifier))
+  }
+  const o = e.oeuvre
+  if (o) {
+    if (o.description) c.append(el('h3', { texte: T('fiche.presentation') }), el('p', { texte: o.description }))
+    if ((o.genres || []).length) c.append(el('p', { class: 'discret', texte: o.genres.join(' · ') }))
+    if ((o.credits || []).length) {
+      c.append(el('h3', { texte: T('fiche.equipe') }), el('ul', { class: 'credits' }, o.credits.map((x) => el('li', {}, x.personne ? el('button', { class: 'lien', onclick: () => ouvrirPersonne(x.personne), texte: x.nom }) : el('b', { texte: x.nom }), ' ', el('span', { class: 'discret', texte: x.personnage || T('role.' + x.role) })))))
+    }
+    c.append(el('p', { class: 'discret', texte: T('fiche.source', { source: o.source || '', licence: o.licence || '' }) }))
+  }
+}
+
+/** Modifier les infos : envoyé au PC, appliqué seulement si l'utilisateur confirme là-bas. */
+function formulaireInfos(c, id, e, info) {
+  const champs = [['titre', e.titre], ['artiste', e.artiste], ['album', e.album], ['annee', e.annee], ['genre', '']]
+  const entrees = champs.map(([k, v]) => [k, el('input', { class: 'champ', id: 'infos-' + k, value: v || '', maxlength: k === 'annee' ? '10' : '200' })])
+  const envoyer = el('button', { class: 'bouton bouton--plein', texte: T('fiche.proposer') })
+  const form = el('div', { class: 'carte' }, entrees.map(([k, i]) => [el('label', { for: 'infos-' + k, class: 'discret', texte: T('fiche.' + k) }), i]), el('p', {}, envoyer))
+  envoyer.addEventListener('click', async () => {
+    const corps = {}
+    for (const [k, i] of entrees) if (i.value.trim() !== String(champs.find((x) => x[0] === k)[1] || '').trim()) corps[k] = i.value
+    if (!Object.keys(corps).length) return form.remove()
+    envoyer.disabled = true
+    try {
+      await api('/api/v1/infos/' + encodeURIComponent(id), { methode: 'POST', corps })
+      form.remove()
+      info.textContent = T('fiche.propose')
+    } catch (x) {
+      envoyer.disabled = false
+      info.textContent = x.message
+    }
+  })
+  c.append(form)
+}
+
+/** Lire sur ce téléphone (MOBILE-STREAM) : une adresse temporaire, liée à cet appareil. */
+// Lire un média sur le téléphone (Range, sous-titres voisins en WebVTT). `options.position` : reprendre là
+// où en est le PC ; `options.prendre` : le PC se tait dès que le téléphone joue (#99 MO3, pas de double lecture).
+// « Continuer sur le PC » rend la main au PC, à la même position, et arrête le téléphone.
+async function lireIci(id, genre, ou, info, options = {}) {
+  try {
+    const m = await api('/api/v1/media/' + encodeURIComponent(id), { methode: 'POST', corps: {} })
+    const video = (m.genre || genre) === 'video'
+    const media = el(video ? 'video' : 'audio', { controls: true, playsinline: true, preload: 'metadata', class: 'media-ici' })
+    media.addEventListener('error', () => { info.textContent = T('fiche.formatIci') })
+    for (const [k, st] of (m.soustitres || []).entries()) media.append(el('track', { kind: 'subtitles', src: st.url, srclang: st.langue || 'und', label: st.langue || T('ici.soustitres'), default: k === 0 }))
+    if (options.position > 0) media.addEventListener('loadedmetadata', () => { media.currentTime = options.position }, { once: true })
+    if (options.prendre) media.addEventListener('playing', () => commande({ action: 'pauseSeule' }), { once: true })
+    media.src = m.url
+    const rendre = capacites.modules.lecteur
+      ? el('button', { class: 'bouton', onclick: () => { commande({ action: 'lire', ids: [id], position: Math.floor(media.currentTime || 0) }); media.pause(); info.textContent = T('ici.surPc') }, texte: T('ici.continuerPc') })
+      : null
+    ou.replaceChildren(...[media, rendre].filter(Boolean))
+    media.play().catch(() => null)
+  } catch (x) {
+    info.textContent = x.message
+  }
+}
+
+async function rendrePersonne(c, q) {
+  const p = await api('/api/v1/personne/' + encodeURIComponent(q))
+  c.replaceChildren(el('div', { class: 'entete' }, p.portrait ? el('img', { src: p.portrait.image, alt: '' }) : el('span', { class: 'vide' }),
+    el('div', {}, el('h2', { texte: p.nom || q }), el('p', { class: 'discret', texte: (p.metiers || []).slice(0, 4).join(' · ') }), p.description ? el('p', { texte: p.description }) : null)))
+  c.append(bio(p.bio) || '')
+  if ((p.locales || []).length) c.append(el('h3', { texte: T('personne.bibliotheque') }), el('ul', { class: 'liste' }, p.locales.map((o) => el('li', {}, el('button', { class: 'ligne', onclick: () => ouvrirFiche(o.id) }, el('span', {}, el('b', { texte: o.titre || '—' }), el('small', { texte: (o.roles || []).map((r) => T('role.' + r)).join(', ') })))))))
+  // Une ligne par œuvre, ses rôles réunis (« scénario, réalisation »).
+  const oeuvres = new Map()
+  for (const f of p.filmographie || []) {
+    const k = (f.titre || '—') + '|' + (f.annee || '')
+    if (!oeuvres.has(k)) oeuvres.set(k, { ...f, roles: [] })
+    oeuvres.get(k).roles.push(T('role.' + f.role))
+  }
+  if (oeuvres.size) c.append(el('h3', { texte: T('personne.filmographie') }), el('ul', { class: 'credits' }, [...oeuvres.values()].map((f) => el('li', {}, el('span', { class: 'discret', texte: (f.annee || '—') + ' ' }), f.titre || '—', ' ', el('span', { class: 'discret', texte: f.roles.join(', ') })))))
+  if ((p.collaborations || []).length) c.append(el('h3', { texte: T('personne.collaborations') }), el('div', { class: 'puces' }, p.collaborations.map((x) => el('button', { class: 'puce', onclick: () => ouvrirPersonne(x.wikidata) }, x.nom + ' · ' + T('personne.communes', { n: x.communes })))))
+  c.append(el('p', { class: 'discret', texte: T('fiche.source', { source: p.source || '', licence: p.licence || '' }) }))
+}
+
+// ── La sortie « Ce téléphone » (cahier v1.8 § 18.1) ──
+// Le son (ou le film) joue sur le téléphone ; le PC se tait (pause), sans double lecture. Les commandes
+// du lecteur pilotent alors le téléphone, la file reste celle du PC. Sur iPhone, AirPlay passe par le
+// sélecteur du système (`webkitShowPlaybackTargetPicker`, un geste de l'utilisateur) ; sur Android, par
+// la lecture à distance du navigateur (`media.remote`). Rien n'est inventé : sans ces moyens, pas de bouton.
+const ici = { media: null, id: null, titre: '', artiste: '', rang: -1, file: [], airplayDispo: false, airplay: false, distanteDispo: false, info: '' }
+// iOS ne laisse pas une page régler le volume : il se règle par les boutons du téléphone.
+const volumeFixe = (() => { try { const a = document.createElement('audio'); a.volume = 0.5; return a.volume !== 0.5 } catch (e) { return true } })()
+const surTelephone = () => !!ici.media
+
+/** Passe la lecture sur ce téléphone : ce morceau (ou un autre de la file), à cette position. */
+async function passerIci(id, position, rang, fileDonnee) {
+  const file = fileDonnee || (lecteur && lecteur.file) || ici.file || []
+  try {
+    // Déjà sur le téléphone (§ 19.9) : la copie locale, sans réseau.
+    const local = await fichierHorsLigne(id)
+    const meta = local ? HL.liste.find((e) => e.id === id) : null
+    const m = local ? { url: URL.createObjectURL(local), genre: (meta && meta.genre) || 'audio', soustitres: [] } : await api('/api/v1/media/' + encodeURIComponent(id), { methode: 'POST', corps: {} })
+    const video = m.genre === 'video'
+    const ancien = ici.media
+    const media = el(video ? 'video' : 'audio', { playsinline: true, preload: 'auto', 'x-webkit-airplay': 'allow', class: 'media-ici', controls: video })
+    for (const [k, st] of (m.soustitres || []).entries()) media.append(el('track', { kind: 'subtitles', src: st.url, srclang: st.langue || 'und', label: st.langue || T('ici.soustitres'), default: k === 0 }))
+    if (position > 0) media.addEventListener('loadedmetadata', () => { media.currentTime = position }, { once: true })
+    // Le PC se tait dès que le téléphone joue vraiment (pas avant : rien ne se coupe si le téléphone échoue).
+    media.addEventListener('playing', () => commande({ action: 'pauseSeule' }), { once: true })
+    for (const ev of ['play', 'pause', 'timeupdate', 'durationchange']) media.addEventListener(ev, majLecteur)
+    media.addEventListener('ended', () => sauterIci(1))
+    media.addEventListener('error', () => { ici.info = T('fiche.formatIci'); majLecteur() })
+    // AirPlay (Safari) : un appareil est-il là ? le son y part-il ? Une liaison perdue met en pause : le son
+    // ne revient pas en silence dans le haut-parleur du téléphone.
+    if (window.WebKitPlaybackTargetAvailabilityEvent) {
+      media.addEventListener('webkitplaybacktargetavailabilitychanged', (ev) => { ici.airplayDispo = ev.availability === 'available'; majSortie() })
+      media.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', () => {
+        const avant = ici.airplay
+        ici.airplay = !!media.webkitCurrentPlaybackTargetIsWireless
+        if (avant && !ici.airplay) { media.pause(); ici.info = T('ici.airplayPerdu') }
+        majSortie()
+      })
+    }
+    // Android (Chrome) : la lecture à distance officielle, s'il y en a une.
+    if (media.remote && media.remote.watchAvailability) {
+      media.remote.watchAvailability((dispo) => { ici.distanteDispo = dispo; majSortie() }).catch(() => { ici.distanteDispo = false })
+    }
+    media.src = m.url
+    if (ancien) { if (ancien.src.startsWith('blob:')) URL.revokeObjectURL(ancien.src); ancien.pause(); ancien.removeAttribute('src'); ancien.load() }
+    const item = file.find((x) => x.id === id)
+    Object.assign(ici, { media, id, rang: rang ?? (file.findIndex((x) => x.id === id)), file, info: '', airplay: false,
+      titre: (item && item.titre) || (lecteur && lecteur.id === id && lecteur.titre) || ici.titre,
+      artiste: (item && item.artiste) || (lecteur && lecteur.id === id && lecteur.artiste) || '' })
+    L.iciLecteur.replaceChildren(media)
+    L.iciLecteur.hidden = !video
+    media.play().catch(() => { ici.info = T('ici.toucherLire'); majLecteur() })
+    majLecteur()
+  } catch (x) {
+    ici.info = x.message
+    majLecteur()
+  }
+}
+
+/** Le morceau suivant (+1) ou précédent (-1) de la file, joué sur le téléphone. */
+function sauterIci(sens) {
+  const k = ici.rang + sens
+  if (k < 0 || k >= ici.file.length) { if (ici.media) ici.media.pause(); return }
+  passerIci(ici.file[k].id, 0, k, ici.file)
+}
+
+/** Quitte la sortie « Ce téléphone » ; `versPc` : le PC reprend ce morceau à la même position. */
+function quitterIci(versPc) {
+  if (!ici.media) return
+  const position = Math.floor(ici.media.currentTime || 0)
+  if (versPc) commande({ action: 'lire', ids: [ici.id], position })
+  ici.media.pause()
+  ici.media.removeAttribute('src')
+  ici.media.load()
+  Object.assign(ici, { media: null, id: null, airplay: false, airplayDispo: false, distanteDispo: false, info: '' })
+  L.iciLecteur.replaceChildren()
+  majLecteur()
+}
+
+/** La vue du lecteur : l'état du PC, ou celui du téléphone quand il joue ici. */
+function etatAffiche() {
+  if (!ici.media) {
+    if (!lecteur || lecteur.enPause) return lecteur
+    // En lecture : la position reçue, plus le temps passé depuis (sans dépasser la durée).
+    const ecoule = (performance.now() - recuA) / 1000
+    return { ...lecteur, position: Math.min(lecteur.duree || Infinity, (lecteur.position || 0) + ecoule) }
+  }
+  const m = ici.media
+  return { ...(lecteur || {}), id: ici.id, titre: ici.titre, artiste: ici.artiste, enPause: m.paused, position: m.currentTime || 0, duree: isFinite(m.duration) ? m.duration : 0, diffusion: null, file: ici.file, rang: ici.rang }
+}
+
+function majSortie() {
+  if (L.appareils && !L.appareils.hidden) majAppareils()
+  majLecteur()
+}
+
+// ── Le lecteur : mini-lecteur et lecteur plein écran, bâtis une fois, mis à jour sur place ──
+const L = {}
+let tenu = null // le curseur que le doigt tient : 'position' ou 'volume'
+let dernierVolume = 0
+let minuterieVolume = null
+let fileOuverte = false
+
+function construireLecteur() {
+  // Le mini-lecteur, posé au-dessus des onglets.
+  L.miniImage = vignette(null, 'mini__image')
+  L.miniTitre = el('b')
+  L.miniArtiste = el('small')
+  L.miniBarre = el('span', { class: 'mini__avance' })
+  L.miniLire = el('button', { class: 'mini__bouton', 'aria-label': T('lecture.pause'), onclick: (ev) => { ev.stopPropagation(); basculer() } })
+  L.miniSuivant = el('button', { class: 'mini__bouton', 'aria-label': T('lecture.suivant'), onclick: (ev) => { ev.stopPropagation(); suivant() } }, icone('suivant'))
+  $('#mini').replaceChildren(
+    el('button', { class: 'mini__ouvrir', onclick: ouvrirLecteur, 'aria-label': T('nav.lecture') }, L.miniImage, el('span', { class: 'mini__textes' }, L.miniTitre, L.miniArtiste)),
+    L.miniLire, L.miniSuivant, L.miniBarre)
+
+  // Le lecteur plein écran.
+  L.image = vignette(null, 'lecteur__image')
+  L.titre = el('h2', { class: 'lecteur__titre' })
+  L.artiste = el('button', { class: 'lecteur__artiste', onclick: () => { const v = etatAffiche(); if (v && v.artiste) ouvrirArtiste(v.artiste) } })
+  L.position = el('input', { type: 'range', min: '0', max: '1', value: '0', class: 'curseur', 'aria-label': T('lecture.position') })
+  L.position.addEventListener('pointerdown', () => { tenu = 'position' })
+  L.position.addEventListener('input', () => { L.ecoule.textContent = duree(Number(L.position.value)) })
+  L.position.addEventListener('change', () => {
+    if (ici.media) ici.media.currentTime = Number(L.position.value)
+    else commande({ action: 'seek', position: Number(L.position.value) })
+    setTimeout(() => { if (tenu === 'position') tenu = null }, 1500)
+  })
+  L.ecoule = el('span')
+  L.reste = el('span')
+  L.lire = el('button', { class: 'commande commande--grande', 'aria-label': T('lecture.pause'), onclick: basculer })
+  L.aleatoire = el('button', { class: 'commande commande--petite', 'aria-label': T('lecture.aleatoire'), onclick: () => commande({ action: 'aleatoire' }) }, icone('aleatoire'))
+  L.repetition = el('button', { class: 'commande commande--petite', 'aria-label': T('lecture.repetition'), onclick: () => commande({ action: 'repetition' }) }, icone('repetition'))
+  L.volume = el('input', { type: 'range', min: '0', max: '100', value: '50', class: 'curseur', 'aria-label': T('lecture.volume') })
+  L.volume.addEventListener('pointerdown', () => { tenu = 'volume' })
+  // Pendant qu'on glisse : au plus quatre envois par seconde ; au lâcher, la valeur finale.
+  L.volume.addEventListener('input', () => {
+    if (minuterieVolume) return
+    minuterieVolume = setTimeout(() => { minuterieVolume = null; envoyerVolume() }, 250)
+  })
+  L.volume.addEventListener('change', () => { clearTimeout(minuterieVolume); minuterieVolume = null; envoyerVolume(); setTimeout(() => { if (tenu === 'volume') tenu = null }, 1500) })
+  L.appareil = el('button', { class: 'lecteur__outil', onclick: ouvrirAppareils }, icone('appareil'), el('span', { class: 'lecteur__appareil' }))
+  L.fileBouton = el('button', { class: 'lecteur__outil', 'aria-pressed': 'false', onclick: () => { fileOuverte = !fileOuverte; majFile(true) } }, icone('file'), el('span', { texte: T('lecture.file') }))
+  L.ici = el('button', { class: 'lecteur__outil', hidden: true, onclick: () => lecteur && passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) }, el('span', { texte: T('ici.passer') }))
+  L.iciLecteur = el('div', { hidden: true })
+  L.volumeNote = el('p', { class: 'discret', hidden: true, texte: T('ici.volumeTelephone') })
+  L.iciInfo = el('p', { class: 'discret', role: 'status' })
+  L.file = el('ol', { class: 'file', hidden: true })
+  L.appareils = el('div', { class: 'appareils', hidden: true })
+  $('#lecteur').replaceChildren(
+    el('button', { class: 'lecteur__fermer', 'aria-label': T('lecture.fermer'), onclick: () => fermerLecteur() }, icone('bas')),
+    el('div', { class: 'lecteur__haut' }, L.image),
+    el('div', { class: 'lecteur__bas' },
+      L.titre, L.artiste,
+      L.position, el('div', { class: 'temps' }, L.ecoule, L.reste),
+      el('div', { class: 'commandes' }, L.aleatoire,
+        el('button', { class: 'commande', 'aria-label': T('lecture.precedent'), onclick: precedent }, icone('precedent')),
+        L.lire,
+        el('button', { class: 'commande', 'aria-label': T('lecture.suivant'), onclick: suivant }, icone('suivant')),
+        L.repetition),
+      L.volumeLigne = el('div', { class: 'volume' }, icone('volumeBas'), L.volume, icone('volumeHaut')),
+      L.volumeNote,
+      el('div', { class: 'lecteur__outils' }, L.appareil, L.fileBouton),
+      L.appareils, L.file, L.ici, L.iciInfo, L.iciLecteur))
+  // Glisser vers le bas pour fermer, comme une feuille.
+  let depart = null
+  $('#lecteur').addEventListener('touchstart', (ev) => { depart = $('#lecteur').scrollTop <= 0 && !ev.target.closest('input') ? ev.touches[0].clientY : null }, { passive: true })
+  $('#lecteur').addEventListener('touchend', (ev) => { if (depart !== null && ev.changedTouches[0].clientY - depart > 120) fermerLecteur(); depart = null }, { passive: true })
+}
+function envoyerVolume() {
+  const v = Number(L.volume.value)
+  if (v === dernierVolume) return
+  dernierVolume = v
+  if (ici.media) ici.media.volume = v / 100
+  else commande({ action: 'volume', volume: v })
+}
+const basculer = () => {
+  if (!ici.media) return commande({ action: 'pause' })
+  if (ici.media.paused) ici.media.play().catch(() => null)
+  else ici.media.pause()
+}
+const suivant = () => (ici.media ? sauterIci(1) : commande({ action: 'suivant' }))
+const precedent = () => (ici.media ? sauterIci(-1) : commande({ action: 'precedent' }))
+function ouvrirLecteur() {
+  const l = $('#lecteur')
+  l.setAttribute('aria-label', T('nav.lecture'))
+  if (l.hidden) history.pushState({ entube: 'lecteur' }, '')
+  l.hidden = false
+  requestAnimationFrame(() => l.classList.add('ouvert'))
+  majLecteur()
+}
+function fermerLecteur(depuisHistorique) {
+  const l = $('#lecteur')
+  if (l.hidden) return
+  // Fermé à la main : l'entrée d'historique du lecteur s'en va aussi (le Retour suivant ira plus loin).
+  if (!depuisHistorique && history.state && history.state.entube === 'lecteur') return history.back()
+  l.classList.remove('ouvert')
+  setTimeout(() => { l.hidden = true }, 280)
+}
+
+let idAffiche = undefined
+function majLecteur() {
+  if (!L.titre) return
+  const v = etatAffiche()
+  const m = $('#mini')
+  const rien = (!surTelephone() && (!capacites || !capacites.modules.lecteur)) || !v || !v.titre
+  m.hidden = rien
+  document.body.classList.toggle('avec-mini', !rien)
+  if (rien) { fermerLecteur(); return }
+  // La pochette et les textes : seulement quand le morceau change.
+  if (v.id !== idAffiche) {
+    idAffiche = v.id
+    for (const img of [L.miniImage, L.image]) {
+      img.removeAttribute('src')
+      img.dataset.id = v.id || ''
+      if (v.id) chargerVignette(img)
+    }
+    L.miniTitre.textContent = L.titre.textContent = v.titre
+    L.miniArtiste.textContent = v.artiste || ''
+    L.artiste.textContent = v.artiste || ''
+    majEnLecture()
+  }
+  const pause = !!v.enPause
+  if (L.lire.dataset.pause !== String(pause)) {
+    L.lire.dataset.pause = String(pause)
+    L.lire.replaceChildren(icone(pause ? 'lecture' : 'pause'))
+    L.miniLire.replaceChildren(icone(pause ? 'lecture' : 'pause'))
+    L.lire.setAttribute('aria-label', T(pause ? 'lecture.lire' : 'lecture.pause'))
+  }
+  document.body.dataset.pause = String(pause)
+  const d = Math.max(1, Math.round(v.duree || 0))
+  const p = Math.min(d, Math.round(v.position || 0))
+  L.miniBarre.style.width = ((p / d) * 100).toFixed(1) + '%'
+  if (tenu !== 'position') {
+    L.position.max = String(d)
+    L.position.value = String(p)
+    L.ecoule.textContent = duree(p)
+  }
+  L.reste.textContent = '-' + duree(d - p)
+  if (tenu !== 'volume' && !minuterieVolume) {
+    L.volume.value = String(Math.round(v.volume ?? 100))
+    dernierVolume = Number(L.volume.value)
+  }
+  L.aleatoire.setAttribute('aria-pressed', String(!!v.aleatoire))
+  L.repetition.setAttribute('aria-pressed', String(!!v.repetition && v.repetition !== 'non'))
+  // Sur le téléphone : aléatoire et répétition sont ceux du PC (pas ici), le volume se règle sur le téléphone.
+  const tel = surTelephone()
+  L.ici.hidden = tel || !(capacites && capacites.modules.streaming && v.id)
+  L.aleatoire.hidden = L.repetition.hidden = tel
+  L.volumeLigne.hidden = tel && volumeFixe
+  L.volumeNote.hidden = !(tel && volumeFixe)
+  L.iciInfo.textContent = ici.info
+  // La sortie en cours : « Ce PC », l'ampli, « Ce téléphone » ou « AirPlay ».
+  const dif = v.diffusion
+  L.appareil.querySelector('.lecteur__appareil').textContent = tel ? T(ici.airplay ? 'ici.airplay' : 'ici.ceTelephone') : dif ? dif.nom : T('lecture.cePc')
+  L.appareil.dataset.on = String(!!dif || tel)
+  if (!L.appareils.hidden) majAppareils()
+  majFile(false)
+}
+
+/** Le titre en cours surligné dans une page d'album ouverte. */
+function majEnLecture() {
+  for (const b of document.querySelectorAll('.piste')) b.dataset.joue = String(!!lecteur && b.dataset.id === lecteur.id)
+}
+
+let fileSignature = ''
+function majFile(force) {
+  L.fileBouton.setAttribute('aria-pressed', String(fileOuverte))
+  L.file.hidden = !fileOuverte
+  if (!fileOuverte) return
+  const f = lecteur.file || []
+  const sig = lecteur.rang + '|' + f.map((x) => x.id).join(',')
+  if (!force && sig === fileSignature) return
+  fileSignature = sig
+  L.file.replaceChildren(...f.map((x, i) => el('li', {}, el('button', { class: 'ligne', 'aria-current': i === lecteur.rang ? 'true' : null, onclick: () => commande({ action: 'aller', rang: i }) },
+    el('span', {}, el('b', { texte: x.titre || '—' }), el('small', { texte: x.artiste || '' }))))))
+}
+
+/** Où joue le PC : ce PC, ou un appareil du réseau ; « Arrêter la diffusion » revient sur le PC. */
+function ouvrirAppareils() {
+  L.appareils.hidden = !L.appareils.hidden
+  if (!L.appareils.hidden) majAppareils()
+}
+function majAppareils() {
+  const tel = surTelephone()
+  const dif = !tel && lecteur && lecteur.diffusion
+  const liste = (lecteur && lecteur.appareils) || []
+  const ligneAppareil = (id, nom, actif, action, icon) => el('button', { class: 'appareil', 'aria-current': actif ? 'true' : null, onclick: action }, icone(icon || (id === 'pc' ? 'ecouter' : 'appareil')), el('span', { texte: nom }), actif ? icone('coche') : null)
+  // Vers le PC ou un ampli : le téléphone rend la main à la même position, puis le PC diffuse.
+  const versPc = () => { if (tel) quitterIci(true); else if (dif) commande({ action: 'revenirIci' }) }
+  const versAppareil = (a) => {
+    if (tel) { quitterIci(true); setTimeout(() => commande({ action: 'diffuser', appareil: a.id }), 400) } else if (!dif || dif.id !== a.id) commande({ action: 'diffuser', appareil: a.id })
+  }
+  const peutIci = capacites && capacites.modules.streaming && lecteur && lecteur.id
+  L.appareils.replaceChildren(...[
+    el('p', { class: 'discret', texte: T('ici.ecouterSur') }),
+    ligneAppareil('pc', T('lecture.cePc'), !dif && !tel, versPc),
+    ...liste.map((a) => ligneAppareil(a.id, a.nom, !!dif && dif.id === a.id, () => versAppareil(a))),
+    peutIci || tel ? ligneAppareil('ici', T('ici.ceTelephone'), tel && !ici.airplay, () => { if (!tel) passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) }, 'telephone') : null,
+    // AirPlay : le sélecteur d'iOS, d'un geste ; seulement quand le téléphone joue et qu'un appareil est là.
+    tel && (ici.airplayDispo || ici.airplay) && ici.media.webkitShowPlaybackTargetPicker
+      ? ligneAppareil('airplay', T('ici.airplay'), ici.airplay, () => ici.media.webkitShowPlaybackTargetPicker(), 'airplay')
+      : null,
+    // Android : la diffusion officielle du navigateur, depuis le téléphone.
+    tel && ici.distanteDispo && ici.media.remote
+      ? ligneAppareil('distante', T('ici.diffuserDepuisTelephone'), false, () => ici.media.remote.prompt().catch(() => null), 'appareil')
+      : null,
+    dif ? el('button', { class: 'bouton bouton--alerte', onclick: () => commande({ action: 'revenirIci' }), texte: T('lecture.arreterDiffusion', { nom: dif.nom }) }) : null,
+    tel ? el('p', { class: 'discret', texte: T(ici.airplay ? 'ici.surAirplay' : 'ici.surTelephone') }) : null,
+    !liste.length && !tel ? el('p', { class: 'discret', texte: T('lecture.aucunAppareil') }) : null].filter(Boolean))
+}
+
+// ── Sharo (§ 19.11) ───────────────────────────────────────────────────
+// Le téléphone voit, demande et règle ; le PC fait. Un fichier d'ami va sur le PC, jamais ici ;
+// rien n'est dit « fait » avant la réponse du PC.
+let sharoOnglet = 'amis'
+async function vueSharo() {
+  const vue = $('#vue')
+  const onglets = ['amis', capacites.modules.partages && 'partages', 'pc'].filter(Boolean)
+  if (!onglets.includes(sharoOnglet)) sharoOnglet = 'amis'
+  const segments = el('div', { class: 'segments', role: 'tablist' }, onglets.map((o) => el('button', { role: 'tab', 'aria-selected': String(sharoOnglet === o), onclick: () => { sharoOnglet = o; vueSharo() }, texte: T('sharo.onglet.' + o) })))
+  const corps = el('div', {}, squelette(5))
+  vue.replaceChildren(el('h1', { class: 'titre-page', texte: 'Sharo' }), segments, corps)
+  try {
+    const e = await api('/api/v1/sharo')
+    if (!e.actif) return corps.replaceChildren(el('p', { class: 'note', texte: T('sharo.inactif') }))
+    if (sharoOnglet === 'amis') rendreAmisSharo(corps, e)
+    else if (sharoOnglet === 'partages') rendrePartagesSharo(corps, e)
+    else rendreTransfertsSharo(corps, e)
+  } catch (x) {
+    corps.replaceChildren()
+    erreurVue(x, corps)
+  }
+}
+
+function rendreAmisSharo(c, e) {
+  c.replaceChildren(
+    e.dossier ? null : el('p', { class: 'note', texte: T('sharo.sansDossier') }),
+    e.amis.length
+      ? el('ul', { class: 'liste' }, e.amis.map((a) => el('li', {}, el('button', { class: 'ligne', onclick: () => ouvrirPage((p) => rendreCatalogueAmi(p, a)) },
+        el('span', { class: 'presence', 'data-en-ligne': String(!!a.enLigne), 'aria-hidden': 'true' }),
+        el('span', {}, el('b', { texte: a.pseudo }), el('small', { texte: T(a.enLigne ? 'sharo.enLigne' : 'sharo.horsLigne') }))))))
+      : el('p', { class: 'discret', texte: T('sharo.aucunAmi') }))
+}
+
+/** Le catalogue d'un ami : ses fiches seulement, par rubrique, cherchables ; « Sur mon PC » pour chacune. */
+async function rendreCatalogueAmi(c, a) {
+  let rubrique = null
+  let q = ''
+  let page = 0
+  const champ = el('input', { class: 'champ champ--recherche', type: 'search', placeholder: T('sharo.chercher'), 'aria-label': T('sharo.chercher') })
+  const segs = el('div', { class: 'segments segments--defile', role: 'tablist' })
+  // Un ami hors ligne : le PC tente de le joindre avant de rendre sa bibliothèque gardée (quelques secondes).
+  const liste = squelette(5)
+  const plus = el('button', { class: 'bouton bouton--doux', hidden: true, texte: T('sharo.plus') })
+  c.replaceChildren(el('h1', { class: 'titre-page', texte: a.pseudo }), a.enLigne ? null : el('p', { class: 'discret', texte: T('sharo.catalogueGarde') }), champ, segs, liste, plus)
+  async function charger(ajout) {
+    const p = await api('/api/v1/sharo/catalogue?ami=' + encodeURIComponent(a.id) + '&page=' + page + (rubrique ? '&rubrique=' + rubrique : '') + (q ? '&q=' + encodeURIComponent(q) : ''))
+    const rubriques = ['audio', 'video', 'photo', 'jeu', 'fichier'].filter((r) => p.nombres[r])
+    if (!rubrique && rubriques.length) {
+      rubrique = rubriques[0]
+      return charger(false)
+    }
+    segs.replaceChildren(...rubriques.map((r) => el('button', { role: 'tab', 'aria-selected': String(r === rubrique), onclick: () => { rubrique = r; page = 0; charger(false) }, texte: T('sharo.rubrique.' + r) + ' · ' + p.nombres[r] })))
+    liste.removeAttribute('aria-busy')
+    liste.removeAttribute('aria-label')
+    const lignes = p.elements.map((x) => ligneAmi(a, x))
+    if (ajout) liste.append(...lignes)
+    else liste.replaceChildren(...(lignes.length ? lignes : [el('li', { class: 'discret', texte: T('sharo.rien') })]))
+    plus.hidden = (page + 1) * 50 >= p.total
+  }
+  plus.addEventListener('click', () => { page++; charger(true).catch((x) => etat(x.message, false)) })
+  let minuterie
+  champ.addEventListener('input', () => {
+    clearTimeout(minuterie)
+    minuterie = setTimeout(() => { q = champ.value.trim(); page = 0; charger(false).catch((x) => etat(x.message, false)) }, 300)
+  })
+  await charger(false)
+}
+
+function ligneAmi(a, x) {
+  const bouton = el('button', { class: 'bouton bouton--doux', texte: T('sharo.surMonPc') })
+  bouton.addEventListener('click', async () => {
+    bouton.disabled = true
+    bouton.textContent = T('sharo.envoi')
+    try {
+      await api('/api/v1/sharo/telecharger', { methode: 'POST', corps: { ami: a.id, id: x.id } })
+      bouton.textContent = T('sharo.demande')
+    } catch (e) {
+      bouton.disabled = false
+      bouton.textContent = T('sharo.surMonPc')
+      etat(e.message, false)
+    }
+  })
+  return el('li', { class: 'ligne-sharo' },
+    el('span', { class: 'ligne-sharo__texte' }, el('b', { texte: x.titre || '—' }), el('small', { texte: [x.artiste, x.album, x.annee, octets(x.octets || 0)].filter(Boolean).join(' · ') })),
+    bouton)
+}
+
+/** Les transferts du PC, relus toutes les 3 s tant que la page est là ; pause, reprise, annulation. */
+function rendreTransfertsSharo(c, e) {
+  const agir = async (id, action) => {
+    try {
+      await api('/api/v1/sharo/transfert', { methode: 'POST', corps: { id, action } })
+      maj()
+    } catch (x) {
+      etat(x.message, false)
+    }
+  }
+  const actions = (t) => [
+    t.etat === 'encours' ? el('button', { class: 'bouton bouton--doux', onclick: () => agir(t.id, 'pause'), texte: T('sharo.pause') }) : null,
+    t.etat === 'pause' ? el('button', { class: 'bouton bouton--doux', onclick: () => agir(t.id, 'reprise'), texte: T('sharo.reprendre') }) : null,
+    ['encours', 'pause', 'attente', 'file', 'differe'].includes(t.etat) ? el('button', { class: 'bouton', onclick: () => agir(t.id, 'annuler'), texte: T('sharo.annuler') }) : null
+  ].filter(Boolean)
+  const dessiner = (l) => c.replaceChildren(
+    el('p', { class: 'discret', texte: T('sharo.surLePc') }),
+    l.length
+      ? el('ul', { class: 'liste' }, l.map((t) => el('li', { class: 'transfert' },
+        el('b', { texte: t.titre || '—' }),
+        el('small', { class: 'discret', texte: [T('sharo.de', { ami: t.ami || '—' }), T('sharo.etat.' + t.etat), t.octets ? octets(t.recus || 0) + ' / ' + octets(t.octets) : null].filter(Boolean).join(' · ') }),
+        ['encours', 'pause'].includes(t.etat) ? el('div', { class: 'barre', role: 'progressbar', 'aria-valuenow': String(Math.round((100 * (t.recus || 0)) / Math.max(1, t.octets || 1))), 'aria-valuemin': '0', 'aria-valuemax': '100' }, el('i', { style: 'width:' + Math.round((100 * (t.recus || 0)) / Math.max(1, t.octets || 1)) + '%' })) : null,
+        t.erreur ? el('small', { class: 'discret', texte: t.erreur }) : null,
+        el('div', { class: 'rangee' }, ...actions(t)))))
+      : el('p', { class: 'discret', texte: T('sharo.aucunTransfert') }))
+  const maj = async () => {
+    if (!c.isConnected) return
+    try { dessiner((await api('/api/v1/sharo')).transferts || []) } catch (x) { /* la prochaine fois */ }
+  }
+  dessiner(e.transferts || [])
+  const i = setInterval(() => { if (!c.isConnected) return clearInterval(i); if (!document.hidden) maj() }, 3000)
+}
+
+/** Mes partages (§ 18.3) : chaque règle, sa pause et son retrait (l'impact dit d'abord). */
+function rendrePartagesSharo(c, e) {
+  const lignes = (e.regles || []).map((r) => {
+    const pause = el('button', { class: 'bouton bouton--doux', texte: T(r.pause ? 'sharo.reprendre' : 'sharo.pause') })
+    pause.addEventListener('click', () => regleSharo({ action: r.pause ? 'reprendre' : 'pause', id: r.id }, pause))
+    const retirer = el('button', { class: 'bouton', texte: T('sharo.retirer') })
+    retirer.addEventListener('click', async () => {
+      const i = await api('/api/v1/sharo/impact?id=' + encodeURIComponent(r.id)).catch(() => [])
+      const perte = i.length ? i.map((x) => T('sharo.perd', { nom: x.nom, n: x.retires })).join('\n') : T('sharo.personnePerd')
+      if (!confirm(T('sharo.retirerConfirmer', { nom: r.nom }) + '\n' + perte)) return
+      regleSharo({ action: 'retirer', id: r.id }, retirer)
+    })
+    return el('li', { class: 'carte' },
+      el('b', { texte: r.nom }),
+      el('p', { class: 'discret', texte: [T('sharo.pour', { qui: r.pour.join(', ') }), T('sharo.compte', { n: r.n || 0, taille: octets(r.octets || 0) }), r.futurs ? T('sharo.avecFuturs') : null, r.pause ? T('sharo.enPause') : null].filter(Boolean).join(' · ') }),
+      el('div', { class: 'rangee' }, pause, retirer))
+  })
+  c.replaceChildren(
+    lignes.length ? el('ul', { class: 'liste-cartes' }, lignes) : el('p', { class: 'discret', texte: T('sharo.aucunPartage') }),
+    el('p', { class: 'discret', texte: T('sharo.ajouterAide') }))
+}
+
+async function regleSharo(corps, bouton) {
+  bouton.disabled = true
+  const avant = bouton.textContent
+  bouton.textContent = T('sharo.envoi')
+  try {
+    await api('/api/v1/sharo/regle', { methode: 'POST', corps })
+    etat(T('sharo.fait'), true)
+    if (vueCourante === 'sharo' && !pile.length) vueSharo()
+    return true
+  } catch (x) {
+    bouton.disabled = false
+    bouton.textContent = avant
+    etat(x.message, false)
+    return false
+  }
+}
+
+/** « Partager… » un artiste ou un album : pour qui, les ajouts futurs (décochés), ce que ça partage. */
+const boutonPartager = (portee) => (capacites.modules.partages
+  ? el('p', {}, el('button', { class: 'bouton', onclick: () => ouvrirPage((p) => rendrePartagerSharo(p, portee)), texte: T('sharo.partager') }))
+  : null)
+
+async function rendrePartagerSharo(c, portee) {
+  const [e, a] = await Promise.all([api('/api/v1/sharo'), api('/api/v1/sharo/apercu?' + new URLSearchParams(portee))])
+  if (!e.actif) return c.replaceChildren(el('p', { class: 'note', texte: T('sharo.inactif') }))
+  const choisis = new Set()
+  const nom = portee.genre === 'album' ? portee.artiste + ' — ' + portee.album : portee.artiste
+  const bouton = el('button', { class: 'bouton bouton--plein', disabled: true, texte: T('sharo.choisir') })
+  const nomDe = (cle) => ((e.publics || []).find((x) => x.cle === cle) || {}).nom || '?'
+  const caseDe = (p) => {
+    const cb = el('input', { type: 'checkbox' })
+    cb.addEventListener('change', () => {
+      if (cb.checked) choisis.add(p.cle)
+      else choisis.delete(p.cle)
+      bouton.disabled = !choisis.size || !a.n
+      bouton.textContent = choisis.size ? T('sharo.partagerAvec', { qui: [...choisis].map(nomDe).join(', ') }) : T('sharo.choisir')
+    })
+    return el('label', { class: 'case' }, cb, el('span', { texte: p.nom }))
+  }
+  // Tous mes amis et chaque ami d'abord ; les hubs ensuite, sous leur titre.
+  const publics = e.publics || []
+  const hubs = publics.filter((p) => p.cle.startsWith('groupe:'))
+  const cases = [...publics.filter((p) => !p.cle.startsWith('groupe:')).map(caseDe), hubs.length ? el('h3', { class: 'sous-titre', texte: T('sharo.hubs') }) : null, ...hubs.map(caseDe)]
+  const futurs = el('input', { type: 'checkbox' })
+  const aide = el('small', { class: 'discret', texte: T('sharo.futursNon') })
+  futurs.addEventListener('change', () => { aide.textContent = T(futurs.checked ? 'sharo.futursOui' : 'sharo.futursNon') })
+  bouton.addEventListener('click', async () => {
+    if (await regleSharo({ action: 'creer', portee, destinataires: [...choisis], futurs: futurs.checked }, bouton)) history.back()
+  })
+  c.replaceChildren(
+    el('h1', { class: 'titre-page', texte: T('sharo.partagerTitre') }),
+    el('p', {}, el('b', { texte: nom })),
+    el('p', { class: 'discret', texte: a.n ? T('sharo.compte', { n: a.n, taille: octets(a.octets || 0) }) : T('sharo.apercuVide') }),
+    el('h2', { class: 'titre-section', texte: T('sharo.pourQui') }),
+    el('div', { class: 'cases' }, cases),
+    el('label', { class: 'case' }, futurs, el('span', {}, el('b', { texte: T('sharo.futurs') }), el('br'), aide)),
+    el('p', { class: 'discret', texte: T('sharo.parLePc') }),
+    bouton)
+}
+
+// ── Navigation ────────────────────────────────────────────────────────
+const VUES = { ecouter: vueEcouter, bibliotheque: vueBibliotheque, rechercher: vueRechercher, sharo: vueSharo, reglages: vueReglages }
+const defilement = {}
+function afficher(v) {
+  defilement[vueCourante] = window.scrollY
+  vueCourante = v
+  fermerPages()
+  for (const b of $('#nav').children) b.setAttribute('aria-current', b.dataset.vue === v ? 'page' : 'false')
+  window.scrollTo(0, 0)
+  Promise.resolve(VUES[v]())
+    .then(() => { if (vueCourante === v && defilement[v]) window.scrollTo(0, defilement[v]) })
+    .catch((e) => erreurVue(e, $('#vue')))
+  $('#vue').focus({ preventScroll: true })
+}
+
+if (window.isSecureContext && 'serviceWorker' in navigator) navigator.serviceWorker.register(window.EntubePorte ? 'sw.js' : '/sw.js').catch(() => null)
+
+async function demarrer() {
+  try {
+    capacites = await api('/api/v1/capacites')
+    // L'association aussi dans le cookie (le stockage de la page peut se perdre, Firefox sur iPhone).
+    api('/api/v1/garder', { methode: 'POST', corps: {} }).catch(() => null)
+    listeHorsLigne()
+  } catch (e) {
+    if (e instanceof NonAutorise) return oublierLocalement(T('appairage.retire'))
+    if ((await listeHorsLigne()).length) {
+      // L'écoute continue avec ce qui est sur le téléphone ; on retente le PC sans rien interrompre.
+      if (!surTelephone()) modeHorsConnexion()
+      return setTimeout(demarrer, 15000)
+    }
+    // Le Veilleur du PC ouvre EnTube (§ 19.3) : on le dit, et l'on réessaie comme d'habitude.
+    const reveil = window.EntubePorte && window.EntubePorte.reveil() === 'lance'
+    $('#vue').replaceChildren(el('div', { class: 'note' }, el('p', { texte: T(reveil ? 'porte.reveil' : 'injoignable') }), el('button', { class: 'bouton bouton--doux', onclick: () => demarrer(), texte: T('reessayer') })))
+    return setTimeout(demarrer, 5000)
+  }
+  const nav = $('#nav')
+  nav.replaceChildren()
+  // Seulement ce que l'appareil a le droit de faire : pas de bouton qui ne mènerait nulle part.
+  const vues = ['ecouter', capacites.modules.bibliotheque && 'bibliotheque', capacites.modules.bibliotheque && 'rechercher', capacites.modules.sharo && 'sharo', 'reglages'].filter(Boolean)
+  for (const v of vues) nav.append(el('button', { 'data-vue': v, onclick: () => afficher(v) }, icone(v), el('span', { texte: T('nav.' + v) })))
+  nav.hidden = false
+  construireLecteur()
+  if (capacites.modules.lecteur) {
+    api('/api/v1/lecteur').then((r) => { lecteur = r.lecteur; recuA = performance.now(); majLecteur() }).catch(() => null)
+    ouvrirFlux()
+  } else etat(T('connecte'), true)
+  afficher(capacites.modules.bibliotheque ? 'bibliotheque' : 'ecouter')
+}
+
+async function initialiser() {
+  try {
+    const r = await fetch('/api/v1/textes', { cache: 'no-store' }).then((x) => x.json())
+    textes = r.textes || {}
+    document.documentElement.lang = r.langue || 'fr'
+  } catch (e) { textes = {} }
+  // Un nouveau QR remplace une ancienne association.
+  if (/[#&]a=/.test(location.hash)) return appairage(null)
+  if (!jeton) {
+    // Le navigateur a perdu le jeton (Firefox sur iPhone, à sa fermeture) : le cookie d'association le rend.
+    const r = await fetch('/api/v1/reprendre', { credentials: 'same-origin', cache: 'no-store' }).then((x) => (x.ok ? x.json() : null)).catch(() => null)
+    if (r && r.jeton) {
+      jeton = r.jeton
+      try { localStorage.setItem(CLE, jeton) } catch (e) { /* gardé pour cette visite */ }
+    } else return appairage(null)
+  }
+  demarrer()
+}
+// Un nouveau QR scanné alors que la page est ouverte : seule l'ancre change, la page ne se recharge pas.
+window.addEventListener('hashchange', () => {
+  if (/[#&]a=/.test(location.hash)) {
+    fermerFlux()
+    fermerPages()
+    appairage(null)
+  }
+})
+initialiser()
