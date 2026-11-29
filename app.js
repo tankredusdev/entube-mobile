@@ -28,6 +28,80 @@ let lecteur = null
 let recuA = 0
 setInterval(() => { if (lecteur && !lecteur.enPause && !document.hidden) majLecteur() }, 500)
 let vueCourante = 'ecouter'
+// Le dernier échange réussi avec le PC (appel ou état reçu) : pour la carte « Connexion ».
+let derniereSynchro = 0
+
+// ── Préférences de ce téléphone (06_PROPOSITIONS : données mobiles et stockage) ──
+// Gardées sur le téléphone seulement : ce sont ses données et sa place.
+const PREFS_CLE = 'entube.prefs'
+const PREFS_DEFAUT = { wifiSeul: true, limite: 0, enCharge: false, alertes: false, sortie: 'pc' }
+const prefs = (() => { try { return { ...PREFS_DEFAUT, ...JSON.parse(localStorage.getItem(PREFS_CLE) || '{}') } } catch (e) { return { ...PREFS_DEFAUT } } })()
+const garderPrefs = () => { try { localStorage.setItem(PREFS_CLE, JSON.stringify(prefs)) } catch (e) { /* gardé pour cette visite */ } }
+const lireLocal = (cle, defaut) => { try { return JSON.parse(localStorage.getItem(cle) || 'null') ?? defaut } catch (e) { return defaut } }
+const ecrireLocal = (cle, v) => { try { if (v === null) localStorage.removeItem(cle); else localStorage.setItem(cle, JSON.stringify(v)) } catch (e) { /* stockage indisponible */ } }
+
+/**
+ * Le téléphone est-il en Wi-Fi ? `true`, `false` (données mobiles), ou `null` quand rien ne permet de le savoir.
+ * Android (Chrome) le dit ; Safari et Firefox ne le disent pas. Une page servie par le PC sur le réseau local,
+ * ou une liaison « à la maison », passe par le Wi-Fi de la maison.
+ */
+async function surWifi() {
+  const c = navigator.connection
+  if (c && c.type === 'cellular') return false
+  if (c && (c.type === 'wifi' || c.type === 'ethernet')) return true
+  if (!window.EntubePorte) return true
+  const chemin = await window.EntubePorte.chemin().catch(() => null)
+  return chemin === 'maison' ? true : null
+}
+/** Télécharger maintenant ? Selon « Wi-Fi seulement » ; sans certitude, on demande (jamais en tâche de fond). */
+async function reseauPermis(auto) {
+  const w = await surWifi()
+  if (w === true || !prefs.wifiSeul) return true
+  if (auto) return false
+  return confirm(T(w === false ? 'donnees.mobileConfirmer' : 'donnees.inconnuConfirmer'))
+}
+/** En charge ? `null` si le téléphone ne le dit pas (iPhone). */
+async function enCharge() {
+  try { return navigator.getBattery ? (await navigator.getBattery()).charging : null } catch (e) { return null }
+}
+
+// ── Reprendre (06_PROPOSITIONS : reprise d'un appareil à l'autre) ──
+// Ce qui jouait sur ce téléphone, gardé ici ; ce qui est en pause sur le PC, lu dans son état. On ne
+// reprend jamais tout seul : deux boutons, et l'on voit d'où vient chaque position.
+const REPRISE_CLE = 'entube.reprise'
+let repriseA = 0
+function garderReprise(force) {
+  if (!ici.media || !ici.id) return
+  if (!force && Date.now() - repriseA < 5000) return
+  repriseA = Date.now()
+  const m = ici.media
+  ecrireLocal(REPRISE_CLE, { id: ici.id, titre: ici.titre, artiste: ici.artiste, position: Math.floor(m.currentTime || 0), duree: isFinite(m.duration) ? Math.floor(m.duration) : 0, rang: ici.rang,
+    file: (ici.file || []).slice(0, 200).map((x) => ({ id: x.id, titre: x.titre, artiste: x.artiste })), le: Date.now() })
+}
+const aReprendre = (r) => r && r.id && r.position > 5 && (!r.duree || r.position < r.duree - 10)
+
+// ── Albums gardés à jour sur ce téléphone (06_PROPOSITIONS P2 : synchronisation hors connexion) ──
+// Choisis un par un ; leurs nouveaux titres arrivent seuls, en Wi-Fi (et en charge si demandé). Un titre
+// retiré de l'album sur le PC garde sa copie : rien ne s'efface sans le demander.
+const GARDES_CLE = 'entube.gardes'
+const gardes = () => lireLocal(GARDES_CLE, [])
+const estGarde = (artiste, album) => gardes().some((g) => g.artiste === artiste && g.album === album)
+let syncEnCours = false
+async function synchroniserGardes() {
+  const l = gardes()
+  if (!l.length || syncEnCours || !capacites || !capacites.modules.streaming) return
+  if (!(await reseauPermis(true))) return
+  if (prefs.enCharge && (await enCharge()) === false) return
+  syncEnCours = true
+  try {
+    await listeHorsLigne()
+    for (const g of l) {
+      const titres = await api('/api/v1/album?artiste=' + encodeURIComponent(g.artiste) + '&nom=' + encodeURIComponent(g.album)).catch(() => [])
+      const manquants = titres.filter((x) => !HL.liste.some((e) => e.id === x.id))
+      if (manquants.length) await telechargerIci(manquants.map((x) => ({ ...x, album: x.album || g.album })))
+    }
+  } finally { syncEnCours = false }
+}
 const vignettes = new Map()
 const $ = (s) => document.querySelector(s)
 
@@ -110,6 +184,7 @@ async function api(chemin, options) {
     throw x
   }
   if (r.status === 401) throw new NonAutorise()
+  derniereSynchro = Date.now()
   const j = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(j.message || r.statusText)
   return j
@@ -239,6 +314,7 @@ async function ouvrirFlux() {
     const { ticket } = await api('/api/v1/flux', { methode: 'POST', corps: {} })
     source = new EventSource('/api/v1/flux?ticket=' + encodeURIComponent(ticket))
     source.addEventListener('open', () => {
+      derniereSynchro = Date.now()
       attente = 2000
       etat(T('connecte'), true)
       // Par la page publiée (§ 19.3) : « À la maison » ou « À distance », d'après le chemin pris.
@@ -251,7 +327,9 @@ async function ouvrirFlux() {
       if (l && lecteur && l.session && l.session === lecteur.session && (l.rev || 0) <= (lecteur.rev || 0)) return
       lecteur = l
       recuA = performance.now()
+      derniereSynchro = Date.now()
       majLecteur()
+      majReprise(false)
     })
     source.addEventListener('error', reprendre)
   } catch (e) {
@@ -288,7 +366,20 @@ function vignette(id, classe) {
 }
 
 const commande = (corps) => api('/api/v1/lecteur', { methode: 'POST', corps }).catch((e) => (e instanceof NonAutorise ? oublierLocalement(T('appairage.retire')) : etat(e.message, false)))
-const lire = (ids, depuis) => commande({ action: 'lire', ids, depuis: depuis || null })
+// Les titres déjà affichés (titre, artiste) : la file jouée sur le téléphone les montre sans les redemander.
+const connus = new Map()
+const connaitre = (l) => { for (const e of l || []) if (e && e.id) connus.set(e.id, { id: e.id, titre: e.titre, artiste: e.artiste, genre: e.genre }) }
+/**
+ * Où joue un titre touché : sur le PC, ou sur ce téléphone quand c'est la sortie choisie (en haut de
+ * l'écran, ou dans le lecteur). Sans le droit de piloter le PC mais avec celui de lire ici : ici.
+ */
+const jouerIci = () => !!(capacites && capacites.modules.streaming && (prefs.sortie === 'telephone' || !capacites.modules.lecteur))
+function lire(ids, depuis) {
+  if (!jouerIci()) return commande({ action: 'lire', ids, depuis: depuis || null })
+  const file = ids.map((id) => connus.get(id) || { id })
+  const k = Math.max(0, depuis ? ids.indexOf(depuis) : 0)
+  return passerIci(ids[k], 0, k, file)
+}
 const melanger = (ids) => {
   const l = [...ids]
   for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]] }
@@ -297,7 +388,8 @@ const melanger = (ids) => {
 
 /** Une ligne de titre : pochette, titre, artiste · album ; un toucher le lit (avec la suite de `liste`). */
 function ligne(e, liste) {
-  return el('li', {}, el('button', { class: 'ligne', onclick: () => (liste && capacites.modules.lecteur ? lire(liste.map((x) => x.id), e.id) : ouvrirFiche(e.id)) },
+  connaitre(liste || [e])
+  return el('li', {}, el('button', { class: 'ligne', onclick: () => (liste && (capacites.modules.lecteur || jouerIci()) ? lire(liste.map((x) => x.id), e.id) : ouvrirFiche(e.id)) },
     vignette(e.vignette ? e.id : null, e.genre === 'video' ? 'vignette vignette--video' : 'vignette'),
     el('span', {}, el('b', { texte: e.titre || '—' }), el('small', { texte: [e.artiste, e.album, e.annee].filter(Boolean).join(' · ') }))),
   el('button', { class: 'plus', 'aria-label': T('fiche.titre'), onclick: () => ouvrirFiche(e.id) }, '⋯'))
@@ -426,6 +518,15 @@ async function telechargerUn(x) {
     e.plein = true
     throw e
   }
+  // La place que l'utilisateur a donnée à l'écoute hors connexion (Réglages ▸ Données et stockage).
+  if (prefs.limite > 0 && p.total) {
+    const deja = HL.liste.reduce((n, e) => n + (e.taille || 0), 0)
+    if (deja + (p.total - p.fait) > prefs.limite) {
+      const e = new Error(T('donnees.limiteAtteinte', { limite: octets(prefs.limite) }))
+      e.plein = true
+      throw e
+    }
+  }
   if (!suite) await txHL(['partiels'], 'readwrite', (t) => t.objectStore('partiels').put(p))
   const montrer = (fait) => { HL.encours.set(x.id, { titre: x.titre, fait, total: p.total }); majHorsLigne() }
   montrer(p.fait)
@@ -464,7 +565,16 @@ async function telechargerUn(x) {
 /** Au démarrage : les téléchargements coupés reprennent seuls. */
 async function reprendreHorsLigne() {
   await listeHorsLigne()
-  if (HL.partiels.length && capacites && capacites.modules.streaming) telechargerIci(HL.partiels.map((p) => ({ ...p })))
+  if (HL.partiels.length && capacites && capacites.modules.streaming && (await reseauPermis(true))) await telechargerIci(HL.partiels.map((p) => ({ ...p })))
+  synchroniserGardes()
+}
+/** « Sur ce téléphone » : la destination dite, puis le réseau vérifié, avant de rien télécharger. */
+async function demanderIci(titres) {
+  if (!titres.length) return false
+  if (!confirm(T('destination.ici', { n: titres.length }))) return false
+  if (!(await reseauPermis(false))) return false
+  telechargerIci(titres)
+  return true
 }
 /** La rubrique « Sur ce téléphone » : place, téléchargements en cours, titres gardés. */
 async function rendreHorsLigne(c) {
@@ -475,14 +585,18 @@ async function rendreHorsLigne(c) {
   const total = l.reduce((n, e) => n + (e.taille || 0), 0)
   const enCours = [...HL.encours.values()]
   const coupes = HL.partiels.filter((p) => !HL.encours.has(p.id))
+  const g = gardes()
   remplir(c, ...[
-    el('p', { class: 'discret', texte: T('horsLigne.resume', { n: l.length, taille: octets(total) }) + (place && place.quota ? ' · ' + T('horsLigne.libre', { libre: octets(Math.max(0, place.quota - place.usage)) }) : '') }),
+    el('p', { class: 'discret', texte: T('horsLigne.resume', { n: l.length, taille: octets(total) }) + (place && place.quota ? ' · ' + T('horsLigne.libre', { libre: octets(Math.max(0, place.quota - place.usage)) }) : '') + (prefs.limite ? ' · ' + T('donnees.limiteCourte', { limite: octets(prefs.limite) }) : '') }),
+    g.length ? el('div', { class: 'carte' }, el('b', { texte: T('garder.titre') }), el('ul', { class: 'liste' }, g.map((x) => el('li', { class: 'ligne-sharo' },
+      el('span', { class: 'ligne-sharo__texte' }, el('b', { texte: x.album }), el('small', { texte: x.artiste })),
+      el('button', { class: 'plus', 'aria-label': T('garder.arreter'), onclick: async () => { await arreterGarde(x.artiste, x.album); rendreHorsLigne(c) } }, '✕'))))) : null,
     !durable && navigator.storage && navigator.storage.persist ? el('p', {}, el('button', { class: 'bouton', onclick: async () => { await navigator.storage.persist().catch(() => false); rendreHorsLigne(c) }, texte: T('horsLigne.garder') })) : null,
     HL.erreur ? el('p', { class: 'note', texte: HL.erreur }) : null,
     enCours.length ? el('ul', { class: 'liste' }, enCours.map((x) => el('li', { class: 'ligne' }, el('span', {}, el('b', { texte: x.titre || '—' }), el('small', { texte: x.total && !x.attente ? T('horsLigne.progression', { pct: Math.round((x.fait / x.total) * 100), taille: octets(x.total) }) : T('horsLigne.attente') }))))) : null,
     coupes.length ? el('ul', { class: 'liste' }, coupes.map((p) => el('li', { class: 'ligne-sharo' },
       el('span', { class: 'ligne-sharo__texte' }, el('b', { texte: p.titre || '—' }), el('small', { texte: T('horsLigne.coupe', { pct: p.total ? Math.round((p.fait / p.total) * 100) : 0, taille: octets(p.total || 0) }) })),
-      capacites && capacites.modules.streaming ? el('button', { class: 'bouton bouton--doux', onclick: () => { telechargerIci([{ ...p }]); rendreHorsLigne(c) }, texte: T('horsLigne.reprendre') }) : null,
+      capacites && capacites.modules.streaming ? el('button', { class: 'bouton bouton--doux', onclick: async () => { if (!(await reseauPermis(false))) return; telechargerIci([{ ...p }]); rendreHorsLigne(c) }, texte: T('horsLigne.reprendre') }) : null,
       el('button', { class: 'plus', 'aria-label': T('horsLigne.supprimer'), onclick: async () => { await supprimerHorsLigne(p.id); rendreHorsLigne(c) } }, '✕')))) : null,
     l.length
       ? el('ul', { class: 'liste' }, l.map((e, i) => el('li', {},
@@ -505,8 +619,23 @@ function modeHorsConnexion() {
 // ── Les onglets ───────────────────────────────────────────────────────
 async function vueEcouter() {
   const vue = $('#vue')
-  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.ecouter') }))
+  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.ecouter') }), el('div', { id: 'reprise' }))
+  majReprise(true)
   if (!capacites.modules.bibliotheque) return
+  const raccourcis = el('div')
+  vue.append(raccourcis)
+  api('/api/v1/raccourcis').then((r) => {
+    const section = (cle, l, n) => (l.length ? [el('h2', { class: 'titre-section', texte: T(cle) }), el('ul', { class: 'liste' }, l.slice(0, n).map((e, _, tous) => ligne(e, tous)))] : [])
+    raccourcis.replaceChildren(...section('raccourcis.recents', r.recents || [], 6), ...section('raccourcis.favoris', r.favoris || [], 10))
+  }).catch(() => null)
+  const activite = el('div')
+  vue.append(activite)
+  api('/api/v1/activite').then((a) => {
+    if (!a.elements.length && !a.enCours) return
+    activite.replaceChildren(el('h2', { class: 'titre-section', texte: T('activite.titre') }),
+      a.enCours ? el('p', { class: 'discret', texte: T('activite.enCours', { n: a.enCours }) }) : null,
+      el('ul', { class: 'liste-cartes' }, a.elements.slice(0, 5).map(ligneActivite)))
+  }).catch(() => null)
   vue.append(el('h2', { class: 'titre-section', texte: T('accueil.albums') }))
   const grille = el('div', { class: 'carrousel' })
   vue.append(grille, squelette(2))
@@ -520,6 +649,57 @@ async function vueEcouter() {
     erreurVue(e, vue)
   }
 }
+
+/**
+ * La carte « Reprendre » : ce qui jouait sur ce téléphone, et ce qui est en pause sur le PC. Redessinée
+ * seulement quand ce qu'elle montre change (l'état du PC arrive plusieurs fois par seconde).
+ */
+let repriseSignature = ''
+function majReprise(force) {
+  const c = $('#reprise')
+  if (!c || vueCourante !== 'ecouter') return
+  const r = lireLocal(REPRISE_CLE, null)
+  const ici_ = aReprendre(r) && !(ici.media && ici.id === r.id) ? r : null
+  const pc = capacites && capacites.modules.lecteur && lecteur && lecteur.id && lecteur.enPause && (lecteur.position || 0) > 5 && !surTelephone() ? lecteur : null
+  const sig = [ici_ && ici_.id + '@' + ici_.position, pc && pc.id + '@' + Math.floor(pc.position || 0)].join('|')
+  if (!force && sig === repriseSignature) return
+  repriseSignature = sig
+  const lignes = []
+  if (ici_) {
+    lignes.push(el('li', { class: 'carte' },
+      el('b', { texte: ici_.titre || '—' }), el('small', { class: 'discret', texte: ' · ' + T('reprise.surTelephone', { position: duree(ici_.position) }) }),
+      el('div', { class: 'rangee' },
+        capacites && capacites.modules.streaming ? el('button', { class: 'bouton bouton--plein', onclick: () => passerIci(ici_.id, ici_.position, ici_.rang, ici_.file), texte: T('reprise.ici') }) : null,
+        capacites && capacites.modules.lecteur ? el('button', { class: 'bouton', onclick: () => { commande({ action: 'lire', ids: (ici_.file.length ? ici_.file : [ici_]).map((x) => x.id), depuis: ici_.id, position: ici_.position }); ecrireLocal(REPRISE_CLE, null); majReprise(true) }, texte: T('reprise.surPc') }) : null)))
+  }
+  if (pc) {
+    lignes.push(el('li', { class: 'carte' },
+      el('b', { texte: pc.titre || '—' }), el('small', { class: 'discret', texte: ' · ' + T('reprise.pcEnPause', { position: duree(pc.position || 0) }) }),
+      el('div', { class: 'rangee' },
+        el('button', { class: 'bouton bouton--plein', onclick: () => commande({ action: 'pause' }), texte: T('reprise.continuerPc') }),
+        capacites.modules.streaming ? el('button', { class: 'bouton', onclick: () => passerIci(pc.id, pc.position || 0, pc.rang), texte: T('reprise.ecouterIci') }) : null)))
+  }
+  c.replaceChildren(...(lignes.length ? [el('h2', { class: 'titre-section', texte: T('reprise.titre') }), el('ul', { class: 'liste-cartes' }, lignes)] : []))
+}
+
+/** Une ligne de la boîte d'activité : un téléchargement du PC, fini, en erreur ou annulé. */
+function ligneActivite(x) {
+  return el('li', { class: 'carte' }, el('b', { texte: x.titre || '—' }),
+    el('small', { class: x.etat === 'done' ? 'discret' : 'note', texte: ' · ' + T('activite.' + x.etat) + (x.erreur ? ' : ' + x.erreur : '') + ' · ' + jourCourt(Math.floor((x.le || 0) / 1000)) }))
+}
+
+// Les alertes dans l'application (choisies dans Réglages) : un téléchargement du PC qui finit ou échoue
+// se dit en haut de la page, tant qu'elle est ouverte. Aucune notification du système n'est simulée.
+let activiteVue = null
+async function surveillerActivite() {
+  if (!prefs.alertes || document.hidden || !capacites || !capacites.modules.bibliotheque) return
+  const a = await api('/api/v1/activite').catch(() => null)
+  if (!a) return
+  const ids = new Set(a.elements.map((x) => x.id))
+  if (activiteVue) for (const x of a.elements) if (!activiteVue.has(x.id)) etat(T('activite.alerte.' + (x.etat === 'done' ? 'fini' : 'echec'), { titre: x.titre || '—' }), x.etat === 'done')
+  activiteVue = ids
+}
+setInterval(surveillerActivite, 30000)
 
 let rayon = 'artistes'
 async function vueBibliotheque() {
@@ -609,6 +789,7 @@ function vueReglages() {
     el('h1', { class: 'titre-page', texte: T('nav.reglages') }),
     el('div', { class: 'carte' }, el('b', { texte: a.nom }), el('p', { class: 'discret', texte: T('reglages.droits', { droits }) }), oublier),
     carteConnexion(),
+    carteDonnees(),
     carteDisponibilite(),
     carteHttps(),
     carteInstallation(),
@@ -620,9 +801,42 @@ function vueReglages() {
 function carteConnexion() {
   const resultat = el('p', { class: 'discret', role: 'status', 'aria-live': 'polite' })
   const tester = el('button', { class: 'bouton bouton--doux', texte: T('connexion.tester') })
+  const mesures = []
+  // Le Veilleur (il rouvre EnTube fermé) et la fraîcheur de l'état reçu du PC.
+  const veilleur = el('li', { class: 'dispo__non', hidden: true })
+  api('/api/v1/distance').then((d) => {
+    if (!d || !d.actif) return
+    veilleur.hidden = false
+    veilleur.className = d.veilleur ? 'dispo__ok' : 'dispo__non'
+    veilleur.textContent = T(d.veilleur ? 'connexion.veilleurOui' : 'connexion.veilleurNon')
+  }).catch(() => null)
+  const synchro = el('li')
+  const majSynchro = () => {
+    const s = derniereSynchro ? Math.round((Date.now() - derniereSynchro) / 1000) : null
+    // Le flux d'état ouvert dit à lui seul que le PC répond (il se tait quand rien ne change).
+    synchro.className = (source && source.readyState === 1) || (s !== null && s < 60) ? 'dispo__ok' : 'dispo__non'
+    synchro.textContent = s === null ? T('connexion.synchroJamais') : T('connexion.synchro', { s })
+    if (synchro.isConnected) setTimeout(majSynchro, 5000)
+  }
+  setTimeout(majSynchro, 0)
+  const reconnecter = el('button', { class: 'bouton bouton--doux', texte: T('connexion.reconnecter') })
+  reconnecter.addEventListener('click', () => { attente = 2000; if (capacites && capacites.modules.lecteur) ouvrirFlux(); resultat.textContent = T('connexion.reconnexionLancee') })
+  const copie = el('pre', { class: 'diagnostic', hidden: true })
+  const diagnostic = el('button', { class: 'bouton bouton--doux', texte: T('connexion.diagnostic') })
+  diagnostic.addEventListener('click', async () => {
+    const t = await texteDiagnostic(mesures)
+    try {
+      await navigator.clipboard.writeText(t)
+      resultat.textContent = T('connexion.diagnosticCopie')
+    } catch (e) {
+      // Pas de presse-papiers (page en clair) : le texte se montre, à sélectionner.
+      copie.textContent = t
+      copie.hidden = false
+    }
+  })
   tester.addEventListener('click', async () => {
     tester.disabled = true
-    const mesures = []
+    mesures.length = 0
     try {
       for (let k = 0; k < 5; k++) {
         const t0 = performance.now()
@@ -645,7 +859,62 @@ function carteConnexion() {
       el('li', { class: window.isSecureContext ? 'dispo__ok' : 'dispo__non', texte: T(window.isSecureContext ? 'connexion.chiffree' : 'connexion.enClair') }),
       capacites.entube ? el('li', { class: 'dispo__ok', texte: T('connexion.version', { version: capacites.entube }) }) : null,
       el('li', { class: navigator.onLine ? 'dispo__ok' : 'dispo__non', texte: T(navigator.onLine ? 'connexion.reseau' : 'connexion.sansReseau') })),
-    tester, resultat)
+    el('ul', { class: 'dispo__liste' }, veilleur, synchro),
+    el('div', { class: 'rangee' }, tester, reconnecter, diagnostic), resultat, copie)
+}
+
+/** Le diagnostic à copier : de quoi comprendre un souci, sans aucun secret (ni jeton, ni identifiant). */
+async function texteDiagnostic(mesures) {
+  const chemin = window.EntubePorte ? await window.EntubePorte.chemin().catch(() => null) : 'local'
+  const c = navigator.connection
+  const l = await listeHorsLigne().catch(() => [])
+  return [
+    'EnTube (téléphone) — diagnostic du ' + new Date().toISOString(),
+    'EnTube sur le PC : ' + ((capacites && capacites.entube) || '?'),
+    'Chemin : ' + (chemin || '?') + (window.EntubePorte ? ' (page publiée)' : ' (réseau local)'),
+    'Connexion chiffrée : ' + (window.isSecureContext ? 'oui' : 'non'),
+    'Réseau du téléphone : ' + (navigator.onLine ? 'oui' : 'non') + (c && c.type ? ' · ' + c.type : '') + (c && c.effectiveType ? ' · ' + c.effectiveType : ''),
+    'Dernier état reçu du PC : ' + (derniereSynchro ? Math.round((Date.now() - derniereSynchro) / 1000) + ' s' : 'jamais'),
+    'Flux d’état ouvert : ' + (source ? 'oui' : 'non'),
+    'Temps de réponse : ' + (mesures.length ? mesures.map((x) => Math.round(x) + ' ms').join(', ') : 'non mesuré'),
+    'Sur ce téléphone : ' + l.length + ' titre(s), ' + octets(l.reduce((n, e) => n + (e.taille || 0), 0)) + ' · ' + HL.partiels.length + ' coupé(s)',
+    'Préférences : Wi-Fi seulement ' + (prefs.wifiSeul ? 'oui' : 'non') + ', limite ' + (prefs.limite ? octets(prefs.limite) : 'aucune') + ', en charge ' + (prefs.enCharge ? 'oui' : 'non'),
+    'Application installée : ' + (installee() ? 'oui' : 'non'),
+    'Navigateur : ' + navigator.userAgent,
+  ].join('\n')
+}
+
+/** « Données et stockage » : Wi-Fi seulement, place maximale, mise à jour en charge seulement. */
+function carteDonnees() {
+  const wifi = el('input', { type: 'checkbox' })
+  wifi.checked = prefs.wifiSeul
+  wifi.addEventListener('change', () => { prefs.wifiSeul = wifi.checked; garderPrefs() })
+  const alertes = el('input', { type: 'checkbox' })
+  alertes.checked = prefs.alertes
+  alertes.addEventListener('change', () => { prefs.alertes = alertes.checked; garderPrefs(); activiteVue = null; surveillerActivite() })
+  const charge = el('input', { type: 'checkbox' })
+  charge.checked = prefs.enCharge
+  charge.addEventListener('change', () => { prefs.enCharge = charge.checked; garderPrefs() })
+  const Go = 1e9
+  const limite = el('select', { class: 'champ', 'aria-label': T('donnees.limite') },
+    [0, 1, 2, 5, 10, 20, 50].map((n) => el('option', { value: String(n * Go), texte: n ? n + ' Go' : T('donnees.sansLimite') })))
+  limite.value = String(prefs.limite || 0)
+  if (limite.value !== String(prefs.limite || 0)) limite.value = '0'
+  limite.addEventListener('change', () => { prefs.limite = Number(limite.value) || 0; garderPrefs() })
+  const place = el('p', { class: 'discret' })
+  ;(async () => {
+    const l = await listeHorsLigne().catch(() => [])
+    const e = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null
+    place.textContent = T('horsLigne.resume', { n: l.length, taille: octets(l.reduce((n, x) => n + (x.taille || 0), 0)) }) + (e && e.quota ? ' · ' + T('horsLigne.libre', { libre: octets(Math.max(0, e.quota - e.usage)) }) : '')
+  })()
+  return el('div', { class: 'carte' },
+    el('b', { texte: T('donnees.titre') }),
+    el('label', { class: 'rangee' }, wifi, el('span', { texte: T('donnees.wifiSeul') })),
+    el('p', { class: 'discret', texte: T('donnees.wifiAide') }),
+    el('label', { class: 'rangee' }, el('span', { texte: T('donnees.limite') }), limite),
+    el('label', { class: 'rangee' }, charge, el('span', { texte: T('donnees.enCharge') })),
+    el('label', { class: 'rangee' }, alertes, el('span', { texte: T('activite.alertes') })),
+    place)
 }
 // Le chemin de la liaison (§ 19.3), rempli dès qu'il est connu.
 function remplirChemin() {
@@ -766,7 +1035,7 @@ function bio(b) {
   return el('div', {}, el('p', { texte: b.texte }), el('p', { class: 'discret' }, T('bio.source', { licence: b.licence }), ' ', b.page ? el('a', { href: b.page, target: '_blank', rel: 'noopener noreferrer', texte: 'Wikipédia' }) : null))
 }
 /** Lecture et Aléatoire, comme en tête d'un album. */
-const boutonsLecture = (ids) => (capacites.modules.lecteur && ids.length
+const boutonsLecture = (ids) => ((capacites.modules.lecteur || jouerIci()) && ids.length
   ? el('div', { class: 'rangee rangee--egale' },
     el('button', { class: 'bouton bouton--doux', onclick: () => lire(ids) }, icone('lecture'), T('album.lecture')),
     el('button', { class: 'bouton bouton--doux', onclick: () => melanger(ids) }, icone('aleatoire'), T('album.aleatoire')))
@@ -774,6 +1043,7 @@ const boutonsLecture = (ids) => (capacites.modules.lecteur && ids.length
 
 async function rendreAlbum(c, artiste, nom) {
   const titres = await api('/api/v1/album?artiste=' + encodeURIComponent(artiste) + '&nom=' + encodeURIComponent(nom))
+  connaitre(titres)
   const ids = titres.map((x) => x.id)
   const premier = titres.find((x) => x.vignette)
   const total = titres.reduce((s, x) => s + (x.duree || 0), 0)
@@ -786,14 +1056,36 @@ async function rendreAlbum(c, artiste, nom) {
     boutonsLecture(ids),
     boutonPartager({ genre: 'album', artiste, album: nom }),
     capacites.modules.streaming
-      ? el('p', {}, el('button', { class: 'bouton', onclick: (ev) => { ev.currentTarget.disabled = true; ev.currentTarget.textContent = T('horsLigne.lance'); telechargerIci(titres.map((x) => ({ ...x, album: x.album || nom }))) }, texte: T('horsLigne.telechargerAlbum') }))
+      ? el('p', { class: 'rangee' },
+        el('button', { class: 'bouton', onclick: async (ev) => { const b = ev.currentTarget; if (!(await demanderIci(titres.map((x) => ({ ...x, album: x.album || nom }))))) return; b.disabled = true; b.textContent = T('horsLigne.lance') }, texte: T('horsLigne.telechargerAlbum') }),
+        boutonGarder(artiste, nom, titres))
       : null,
-    el('ol', { class: 'pistes' }, titres.map((x, i) => el('li', {}, el('button', { class: 'piste', 'data-id': x.id, onclick: () => (capacites.modules.lecteur ? lire(ids, x.id) : ouvrirFiche(x.id)) },
+    el('ol', { class: 'pistes' }, titres.map((x, i) => el('li', {}, el('button', { class: 'piste', 'data-id': x.id, onclick: () => (capacites.modules.lecteur || jouerIci() ? lire(ids, x.id) : ouvrirFiche(x.id)) },
       el('span', { class: 'piste__num', texte: (plusieursDisques && x.disque ? x.disque + '-' : '') + (x.piste || i + 1) }),
       el('span', { class: 'piste__titre' }, el('b', { texte: x.titre || '—' }), x.artiste && x.artiste !== artiste ? el('small', { texte: x.artiste }) : null),
       el('span', { class: 'piste__duree', texte: duree(x.duree) })),
     el('button', { class: 'plus', 'aria-label': T('fiche.titre'), onclick: () => ouvrirFiche(x.id) }, '⋯'))))].filter(Boolean))
   majEnLecture()
+}
+
+/** « Garder cet album à jour sur ce téléphone » : ses titres maintenant, les nouveaux ensuite. */
+function boutonGarder(artiste, album, titres) {
+  const b = el('button', { class: 'bouton bouton--doux' })
+  const maj = () => { const oui = estGarde(artiste, album); b.textContent = T(oui ? 'garder.arreter' : 'garder.commencer'); b.setAttribute('aria-pressed', String(oui)) }
+  b.addEventListener('click', async () => {
+    if (estGarde(artiste, album)) await arreterGarde(artiste, album)
+    else if (await demanderIci(titres.map((x) => ({ ...x, album: x.album || album })))) ecrireLocal(GARDES_CLE, [...gardes(), { artiste, album }])
+    maj()
+  })
+  maj()
+  return b
+}
+/** Ne plus garder un album à jour ; ses copies restent, sauf si l'on demande de les retirer. */
+async function arreterGarde(artiste, album) {
+  ecrireLocal(GARDES_CLE, gardes().filter((g) => !(g.artiste === artiste && g.album === album)))
+  await listeHorsLigne()
+  const copies = HL.liste.filter((e) => e.album === album && (e.artiste === artiste || !e.artiste))
+  if (copies.length && confirm(T('garder.retirerCopies', { n: copies.length }))) for (const e of copies) await supprimerHorsLigne(e.id)
 }
 
 async function rendreArtiste(c, nom) {
@@ -829,7 +1121,7 @@ async function rendreFiche(c, id) {
   const ici = e.lisibleIci && e.disponible ? el('button', { class: 'bouton', onclick: () => lireIci(id, e.genre, lecteurIci, info), texte: T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter') }) : null
   await listeHorsLigne()
   const garder = e.lisibleIci && e.disponible && capacites.modules.streaming && !HL.liste.some((x) => x.id === id)
-    ? el('button', { class: 'bouton', onclick: (ev) => { ev.currentTarget.disabled = true; info.textContent = T('horsLigne.lance'); telechargerIci([{ id, titre: e.titre, artiste: e.artiste, album: e.album, piste: e.piste, duree: e.duree, vignette: e.vignette }]) }, texte: T('horsLigne.telechargerAlbum') })
+    ? el('button', { class: 'bouton', onclick: async (ev) => { const b = ev.currentTarget; if (!(await demanderIci([{ id, titre: e.titre, artiste: e.artiste, album: e.album, piste: e.piste, duree: e.duree, vignette: e.vignette }]))) return; b.disabled = true; info.textContent = T('horsLigne.lance') }, texte: T('horsLigne.telechargerAlbum') })
     : null
   const artiste = e.artiste ? el('button', { class: 'lien', onclick: () => ouvrirArtiste(e.artiste), texte: e.artiste }) : null
   // Sans valeurs nulles : replaceChildren écrirait « null » en texte.
@@ -945,7 +1237,11 @@ async function passerIci(id, position, rang, fileDonnee) {
     // Le PC se tait dès que le téléphone joue vraiment (pas avant : rien ne se coupe si le téléphone échoue).
     media.addEventListener('playing', () => commande({ action: 'pauseSeule' }), { once: true })
     for (const ev of ['play', 'pause', 'timeupdate', 'durationchange']) media.addEventListener(ev, majLecteur)
-    media.addEventListener('ended', () => sauterIci(1))
+    media.addEventListener('timeupdate', () => garderReprise(false))
+    media.addEventListener('pause', () => garderReprise(true))
+    // Une écoute faite ici rejoint les « Écoutés récemment » du PC (tous les téléphones les voient).
+    media.addEventListener('playing', () => api('/api/v1/recents', { methode: 'POST', corps: { id } }).catch(() => null), { once: true })
+    media.addEventListener('ended', () => { if (ici.rang + 1 >= ici.file.length) ecrireLocal(REPRISE_CLE, null); sauterIci(1) })
     media.addEventListener('error', () => { ici.info = T('fiche.formatIci'); majLecteur() })
     // AirPlay (Safari) : un appareil est-il là ? le son y part-il ? Une liaison perdue met en pause : le son
     // ne revient pas en silence dans le haut-parleur du téléphone.
@@ -974,6 +1270,7 @@ async function passerIci(id, position, rang, fileDonnee) {
     majLecteur()
   } catch (x) {
     ici.info = x.message
+    etat(x.message, false)
     majLecteur()
   }
 }
@@ -989,6 +1286,9 @@ function sauterIci(sens) {
 function quitterIci(versPc) {
   if (!ici.media) return
   const position = Math.floor(ici.media.currentTime || 0)
+  // Rendu au PC : la reprise est là-bas désormais ; sinon, gardée ici.
+  if (versPc) ecrireLocal(REPRISE_CLE, null)
+  else garderReprise(true)
   if (versPc) commande({ action: 'lire', ids: [ici.id], position })
   ici.media.pause()
   ici.media.removeAttribute('src')
@@ -1201,14 +1501,36 @@ function ouvrirAppareils() {
   L.appareils.hidden = !L.appareils.hidden
   if (!L.appareils.hidden) majAppareils()
 }
+/**
+ * La sortie : « PC » (le téléphone télécommande) ou « Ce téléphone » (il lit lui-même). Gardée ; le
+ * bouton en haut de l'écran la montre et la change, sans rien lancer.
+ */
+function choisirSortie(s, silencieux) {
+  prefs.sortie = s
+  garderPrefs()
+  majBoutonSortie()
+  if (!silencieux) etat(T(s === 'telephone' ? 'sortie.choisieTelephone' : 'sortie.choisiePc'), true)
+}
+function majBoutonSortie() {
+  const b = $('#sortie')
+  if (!b) return
+  // Les deux choix n'existent qu'avec les deux droits ; sinon, rien à choisir.
+  b.hidden = !(capacites && capacites.modules.lecteur && capacites.modules.streaming)
+  const tel = prefs.sortie === 'telephone'
+  b.replaceChildren(icone(tel ? 'telephone' : 'ecouter'), el('span', { texte: T(tel ? 'sortie.telephone' : 'sortie.pc') }))
+  b.setAttribute('aria-label', T('sortie.aide', { sortie: T(tel ? 'sortie.telephone' : 'sortie.pc') }))
+  b.dataset.on = String(tel)
+}
+
 function majAppareils() {
   const tel = surTelephone()
   const dif = !tel && lecteur && lecteur.diffusion
   const liste = (lecteur && lecteur.appareils) || []
   const ligneAppareil = (id, nom, actif, action, icon) => el('button', { class: 'appareil', 'aria-current': actif ? 'true' : null, onclick: action }, icone(icon || (id === 'pc' ? 'ecouter' : 'appareil')), el('span', { texte: nom }), actif ? icone('coche') : null)
   // Vers le PC ou un ampli : le téléphone rend la main à la même position, puis le PC diffuse.
-  const versPc = () => { if (tel) quitterIci(true); else if (dif) commande({ action: 'revenirIci' }) }
+  const versPc = () => { choisirSortie('pc', true); if (tel) quitterIci(true); else if (dif) commande({ action: 'revenirIci' }) }
   const versAppareil = (a) => {
+    choisirSortie('pc', true)
     if (tel) { quitterIci(true); setTimeout(() => commande({ action: 'diffuser', appareil: a.id }), 400) } else if (!dif || dif.id !== a.id) commande({ action: 'diffuser', appareil: a.id })
   }
   const peutIci = capacites && capacites.modules.streaming && lecteur && lecteur.id
@@ -1216,7 +1538,7 @@ function majAppareils() {
     el('p', { class: 'discret', texte: T('ici.ecouterSur') }),
     ligneAppareil('pc', T('lecture.cePc'), !dif && !tel, versPc),
     ...liste.map((a) => ligneAppareil(a.id, a.nom, !!dif && dif.id === a.id, () => versAppareil(a))),
-    peutIci || tel ? ligneAppareil('ici', T('ici.ceTelephone'), tel && !ici.airplay, () => { if (!tel) passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) }, 'telephone') : null,
+    peutIci || tel ? ligneAppareil('ici', T('ici.ceTelephone'), tel && !ici.airplay, () => { choisirSortie('telephone', true); if (!tel) passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) }, 'telephone') : null,
     // AirPlay : le sélecteur d'iOS, d'un geste ; seulement quand le téléphone joue et qu'un appareil est là.
     tel && (ici.airplayDispo || ici.airplay) && ici.media.webkitShowPlaybackTargetPicker
       ? ligneAppareil('airplay', T('ici.airplay'), ici.airplay, () => ici.media.webkitShowPlaybackTargetPicker(), 'airplay')
@@ -1303,6 +1625,7 @@ async function rendreCatalogueAmi(c, a) {
 function ligneAmi(a, x) {
   const bouton = el('button', { class: 'bouton bouton--doux', texte: T('sharo.surMonPc') })
   bouton.addEventListener('click', async () => {
+    if (!confirm(T('destination.pc', { titre: x.titre || '—' }))) return
     bouton.disabled = true
     bouton.textContent = T('sharo.envoi')
     try {
@@ -1350,17 +1673,17 @@ function ligneHubListe(h) {
       h.nonLus ? el('span', { class: 'pastille', texte: String(h.nonLus), 'aria-label': T('sharo.hub.nonLus', { n: h.nonLus }) }) : null))
 }
 
-let hubOnglet = 'bibliotheque'
+let hubOnglet = 'une'
 async function rendreHub(c, id) {
   remplir(c, squelette(5))
   const h = await api('/api/v1/sharo/hub?id=' + encodeURIComponent(id))
-  const onglets = ['bibliotheque', 'activite', 'membres', 'apropos']
+  const onglets = ['une', 'bibliotheque', 'activite', 'membres', 'apropos']
   const corps = el('div', {})
   const segments = el('div', { class: 'segments segments--defile', role: 'tablist' })
   const montrer = () => {
     segments.replaceChildren(...onglets.map((o) => el('button', { role: 'tab', 'aria-selected': String(hubOnglet === o), onclick: () => { hubOnglet = o; montrer() }, texte: T('sharo.hub.onglet.' + o) })))
     corps.replaceChildren(squelette(4))
-    const f = { bibliotheque: rendreBibliothequeHub, activite: rendreActiviteHub, membres: rendreMembresHub, apropos: rendreAProposHub }[hubOnglet]
+    const f = { une: rendreUneHub, bibliotheque: rendreBibliothequeHub, activite: rendreActiviteHub, membres: rendreMembresHub, apropos: rendreAProposHub }[hubOnglet]
     Promise.resolve().then(() => f(corps, h, () => rendreHub(c, id))).catch((x) => { corps.replaceChildren(); erreurVue(x, corps) })
   }
   remplir(c, 
@@ -1414,6 +1737,7 @@ function ligneHub(h, x) {
   if (!x.deMoi && h.telecharge) {
     bouton = el('button', { class: 'bouton bouton--doux', texte: T('sharo.surMonPc') })
     bouton.addEventListener('click', async () => {
+      if (!confirm(T('destination.pc', { titre: x.titre || '—' }))) return
       bouton.disabled = true
       bouton.textContent = T('sharo.envoi')
       try {
@@ -1429,6 +1753,68 @@ function ligneHub(h, x) {
   return el('li', { class: 'ligne-sharo' },
     el('span', { class: 'ligne-sharo__texte' }, el('b', { texte: x.titre || '—' }), el('small', { texte: [x.artiste, x.album, x.annee, octets(x.octets || 0), qui].filter(Boolean).join(' · ') })),
     bouton)
+}
+
+// ── Les séances d'une série d'événements (comme `lib/recurrence.ts` du PC) ──
+// Déroulées dans le fuseau de l'organisateur : une séance mensuelle à 19 h reste à 19 h de part et
+// d'autre d'un changement d'heure. Un 31 n'existe pas tous les mois : ces mois-là, pas de séance.
+/** Le décalage d'un fuseau à un instant, en secondes (fuseau inconnu : celui du téléphone). */
+function decalage(fuseau, t) {
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: fuseau || undefined, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(t * 1000)).map((x) => [x.type, x.value]))
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) / 1000 - t
+  } catch (e) { return -new Date(t * 1000).getTimezoneOffset() * 60 }
+}
+/** L'heure murale `m` (dans ce fuseau) → l'instant. */
+function depuisMurale(m, fuseau) {
+  const brut = Date.UTC(m.a, m.mo, m.j, m.h, m.mi, m.s) / 1000
+  let t = brut - decalage(fuseau, brut)
+  t = brut - decalage(fuseau, t)
+  return t
+}
+/** La prochaine séance d'un événement (encore en cours depuis moins de 6 h) ; `null` si la série est finie. */
+function prochaineSeance(e, maintenant) {
+  if (!e.recurrence) return e.debut
+  const r = e.recurrence
+  const pas = Math.max(1, r.intervalle || 1)
+  const max = Math.min(r.nombre || 500, 500)
+  const d = new Date((e.debut + decalage(e.fuseau, e.debut)) * 1000)
+  const base = { a: d.getUTCFullYear(), mo: d.getUTCMonth(), j: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds() }
+  const annulees = new Set(e.annulees || [])
+  for (let k = 0; k < max; k++) {
+    const m = { ...base }
+    if (r.freq === 'quotidien') m.j += k * pas
+    else if (r.freq === 'hebdo') m.j += 7 * k * pas
+    else if (r.freq === 'mensuel') m.mo += k * pas
+    else if (r.freq === 'annuel') m.a += k * pas
+    else return e.debut
+    // Le jour n'existe pas ce mois-là (un 31, un 29 février) : pas de séance.
+    const verif = new Date(Date.UTC(m.a, m.mo, m.j))
+    if ((r.freq === 'mensuel' || r.freq === 'annuel') && verif.getUTCDate() !== base.j) continue
+    const t = depuisMurale(m, e.fuseau)
+    if (r.jusqua && t > r.jusqua) return null
+    if (annulees.has(t)) continue
+    if (t + 6 * 3600 >= maintenant) return t
+  }
+  return null
+}
+
+/** « À la une » : annonces épinglées, événements à venir, collections — ce que le hub met en avant. */
+async function rendreUneHub(c, h) {
+  const u = await api('/api/v1/sharo/hub/une?id=' + encodeURIComponent(h.id))
+  const maintenant = Date.now() / 1000
+  u.evenements = u.evenements.map((e) => ({ ...e, quand: prochaineSeance(e, maintenant) })).filter((e) => e.quand !== null).sort((a, b) => a.quand - b.quand).slice(0, 6)
+  const date = (s) => new Date(s * 1000).toLocaleString(document.documentElement.lang || undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const parties = []
+  if (u.annonces.length) parties.push(el('h2', { class: 'titre-section', texte: T('sharo.hub.une.annonces') }), el('ul', { class: 'liste-cartes' }, u.annonces.map((a) => el('li', { class: 'carte' },
+    el('p', { texte: a.texte }), el('small', { class: 'discret', texte: a.pseudo + ' · ' + jourCourt(a.le) })))))
+  if (u.evenements.length) parties.push(el('h2', { class: 'titre-section', texte: T('sharo.hub.une.aVenir') }), el('ul', { class: 'liste-cartes' }, u.evenements.map((e) => el('li', { class: 'carte' },
+    el('b', { texte: e.titre || '—' }), el('small', { class: 'discret', texte: ' · ' + [date(e.quand), e.recurrence ? T('sharo.hub.une.repete') : null, e.lieu].filter(Boolean).join(' · ') }),
+    e.maReponse ? el('p', { class: 'discret', texte: T('sharo.hub.une.reponse.' + e.maReponse) }) : null))))
+  if (u.collections.length) parties.push(el('h2', { class: 'titre-section', texte: T('sharo.hub.une.collections') }), el('ul', { class: 'liste-cartes' }, u.collections.map((x) => el('li', { class: 'carte' },
+    el('b', { texte: x.titre || '—' }), el('small', { class: 'discret', texte: ' · ' + T('sharo.hub.une.contenu', { n: x.n, dispo: x.disponibles, auteur: x.auteur || '?' }) }),
+    x.description ? el('p', { class: 'discret', texte: x.description }) : null))))
+  remplir(c, parties.length ? parties : el('p', { class: 'discret', texte: T('sharo.hub.une.vide') }))
 }
 
 function rendreActiviteHub(c, h) {
@@ -1665,6 +2051,8 @@ async function demarrer() {
   const vues = ['ecouter', capacites.modules.bibliotheque && 'bibliotheque', capacites.modules.bibliotheque && 'rechercher', capacites.modules.sharo && 'sharo', 'reglages'].filter(Boolean)
   for (const v of vues) nav.append(el('button', { 'data-vue': v, onclick: () => afficher(v) }, icone(v), el('span', { texte: T('nav.' + v) })))
   nav.hidden = false
+  if (!$('#sortie')) $('#etat').before(el('button', { id: 'sortie', class: 'sortie', hidden: true, onclick: () => choisirSortie(prefs.sortie === 'telephone' ? 'pc' : 'telephone') }))
+  majBoutonSortie()
   construireLecteur()
   if (capacites.modules.lecteur) {
     api('/api/v1/lecteur').then((r) => { lecteur = r.lecteur; recuA = performance.now(); majLecteur() }).catch(() => null)

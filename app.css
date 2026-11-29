@@ -50,6 +50,11 @@ a { color: var(--accent-lisible); }
 .tete { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; background: var(--verre); -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px); }
 .tete img { width: 22px; height: 22px; }
 .tete b { font-size: 0.882rem; font-weight: 600; }
+/* La sortie choisie (PC ou ce téléphone), en haut : un toucher la change. */
+.sortie { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 2px 10px; border: 1px solid var(--bord); border-radius: 999px; background: var(--surface); color: var(--texte); font: inherit; font-size: 0.8rem; font-weight: 600; }
+.sortie svg { width: 16px; height: 16px; }
+.sortie[data-on='true'] { border-color: var(--accent); color: var(--accent-lisible); }
+.sortie + .etat { margin-left: 8px; }
 .etat { margin-left: auto; font-size: 0.706rem; color: var(--discret); }
 .etat[data-ok="true"] { color: var(--ok); }
 .etat[data-ok="false"] { color: var(--alerte); }
@@ -263,3 +268,5 @@ a.bouton { text-decoration: none; display: inline-block; }
 .pastille { margin-left: auto; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; background: var(--accent); color: var(--accent-texte); font-size: 0.8rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 .texte-long { white-space: pre-line; overflow-wrap: anywhere; }
 .champ--petit { width: auto; min-width: 9em; flex: none; }
+/* Diagnostic de la connexion, montré quand le presse-papiers manque (page en clair). */
+.diagnostic { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--fond); border: 1px solid var(--bord); border-radius: var(--rayon); padding: 10px; margin: 8px 0 0; }
