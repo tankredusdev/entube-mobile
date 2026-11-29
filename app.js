@@ -2235,6 +2235,7 @@ async function demarrer() {
   try {
     capacites = await api('/api/v1/capacites')
     capacitesSignature = JSON.stringify(capacites.modules)
+    preparerTransfert()
     if (finAttentePorte) { finAttentePorte(); finAttentePorte = null }
     // L'association aussi dans le cookie (le stockage de la page peut se perdre, Firefox sur iPhone).
     api('/api/v1/garder', { methode: 'POST', corps: {} }).catch(() => null)
@@ -2294,6 +2295,33 @@ async function rafraichirCapacites() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) rafraichirCapacites() })
 
+/**
+ * iPhone, dans le navigateur (pas l'application installée) : l'application qu'on ajoutera à l'écran d'accueil aura
+ * sa propre mémoire, mais l'iPhone y recopie l'adresse du moment. On y met un code de transfert (usage unique,
+ * 24 h, jamais le jeton) et, par la page publiée, le PC : l'application installée s'associe seule à sa première
+ * ouverture (demande du 29 nov. : « que l'app et l'app mobile se synchronisent une fois associé »).
+ */
+async function preparerTransfert() {
+  if (!surIos() || installee() || !jeton) return
+  const r = await api('/api/v1/transfert', { methode: 'POST', corps: {} }).catch(() => null)
+  if (!r || !r.code) return
+  const pc = window.EntubePorte && window.EntubePorte.pc()
+  const ancre = '#t=' + r.code + (pc && pc.noeud ? '&p=' + pc.noeud + (pc.relais ? '&r=' + encodeURIComponent(pc.relais) : '') : '')
+  history.replaceState(history.state, '', location.pathname + location.search + ancre)
+}
+/** L'application installée s'ouvre avec un code de transfert : elle reprend l'association, puis l'efface. */
+async function reprendreTransfert() {
+  const code = (location.hash.match(/[#&]t=([0-9a-f]{32})/) || [])[1]
+  if (!code) return false
+  history.replaceState(null, '', location.pathname + location.search)
+  if (jeton) return false
+  const r = await api('/api/v1/transfert/utiliser', { methode: 'POST', corps: { code } }).catch(() => null)
+  if (!r || !r.jeton) return false
+  jeton = r.jeton
+  try { localStorage.setItem(CLE, jeton) } catch (e) { /* gardé pour cette visite */ }
+  return true
+}
+
 async function initialiser() {
   try {
     const r = await fetch('/api/v1/textes', { cache: 'no-store' }).then((x) => x.json())
@@ -2314,6 +2342,8 @@ async function initialiser() {
     }
     return appairage(null)
   }
+  // L'application installée sur l'iPhone, avec le code de transfert du navigateur : associée d'elle-même.
+  if (await reprendreTransfert()) return demarrer()
   if (!jeton) {
     // Le navigateur a perdu le jeton (Firefox sur iPhone, à sa fermeture) : le cookie d'association le rend.
     const r = await fetch('/api/v1/reprendre', { credentials: 'same-origin', cache: 'no-store' }).then((x) => (x.ok ? x.json() : null)).catch(() => null)
