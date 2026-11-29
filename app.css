@@ -20,8 +20,24 @@
   --mini: 64px;
   color-scheme: light dark;
 }
+/* Clair ou sombre : comme le PC s'il le demande (`data-theme`), sinon comme le téléphone. */
+:root[data-theme='clair'] { color-scheme: light; }
+:root[data-theme='sombre'] {
+  color-scheme: dark;
+  --fond: #000000;
+  --surface: #1c1c1e;
+  --surface-2: #2c2c2e;
+  --texte: #ffffff;
+  --discret: #98989f;
+  --bord: rgb(84 84 88 / 0.5);
+  --verre: rgb(30 30 30 / 0.78);
+  --ok: #4ade80;
+  --alerte: #fbbf24;
+  --danger: #ff6b81;
+  --accent-lisible: #ff6fa0;
+}
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='clair']) {
     --fond: #000000;
     --surface: #1c1c1e;
     --surface-2: #2c2c2e;

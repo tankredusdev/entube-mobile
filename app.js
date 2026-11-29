@@ -332,6 +332,7 @@ async function ouvrirFlux() {
       majReprise(false)
     })
     source.addEventListener('droits', () => rafraichirCapacites())
+    source.addEventListener('reglages', () => appliquerApparence(true))
     source.addEventListener('error', reprendre)
   } catch (e) {
     if (e instanceof NonAutorise) return oublierLocalement(T('appairage.retire'))
@@ -2236,6 +2237,7 @@ async function demarrer() {
     capacites = await api('/api/v1/capacites')
     capacitesSignature = JSON.stringify(capacites.modules)
     preparerTransfert()
+    appliquerApparence()
     if (finAttentePorte) { finAttentePorte(); finAttentePorte = null }
     // L'association aussi dans le cookie (le stockage de la page peut se perdre, Firefox sur iPhone).
     api('/api/v1/garder', { methode: 'POST', corps: {} }).catch(() => null)
@@ -2321,6 +2323,38 @@ async function reprendreTransfert() {
   try { localStorage.setItem(CLE, jeton) } catch (e) { /* gardé pour cette visite */ }
   return true
 }
+
+/**
+ * L'apparence du PC (langue, clair ou sombre, couleur d'accent), appliquée ici ; `refaire` : les textes sont
+ * relus et la vue redessinée (un réglage changé sur le PC pendant que la page est ouverte).
+ */
+let apparenceSignature = ''
+async function appliquerApparence(refaire) {
+  const a = await api('/api/v1/apparence').catch(() => null)
+  if (!a) return
+  const racine = document.documentElement
+  if (a.mode === 'clair' || a.mode === 'sombre') racine.dataset.theme = a.mode
+  else delete racine.dataset.theme
+  const sombre = a.mode === 'sombre' || (a.mode !== 'clair' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const accent = sombre ? a.accentSombre : a.accent
+  if (/^#[0-9a-f]{6}$/i.test(accent || '')) {
+    racine.style.setProperty('--accent', accent)
+    racine.style.setProperty('--accent-lisible', accent)
+  } else {
+    racine.style.removeProperty('--accent')
+    racine.style.removeProperty('--accent-lisible')
+  }
+  const sig = JSON.stringify(a)
+  if (!refaire || sig === apparenceSignature) { apparenceSignature = sig; return }
+  apparenceSignature = sig
+  // La langue a pu changer : les textes du PC, et tout ce qui est affiché.
+  const r = await api('/api/v1/textes').catch(() => null)
+  if (r && r.textes) { textes = r.textes; document.documentElement.lang = r.langue || document.documentElement.lang }
+  construireNav()
+  afficher(vueCourante)
+}
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (capacites) appliquerApparence() })
+document.addEventListener('visibilitychange', () => { if (!document.hidden && capacites) appliquerApparence(true) })
 
 async function initialiser() {
   try {
