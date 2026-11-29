@@ -742,6 +742,92 @@ async function adresseMedia(m) {
   return ok ? locale : m.url
 }
 
+// ── Les films en morceaux (fMP4, 6 s) : tout format, par n'importe quel chemin ──
+// Le PC découpe le film à la demande (`/api/v1/segment/{id}/{n}`) ; la page fait venir les morceaux un à un et
+// les donne au lecteur par Media Source Extensions (`ManagedMediaSource` sur l'iPhone, iOS 17.1 et plus).
+const MSE = window.ManagedMediaSource || window.MediaSource
+/** Le codec annoncé au lecteur, lu dans le premier morceau (`avcC` : profil, compatibilité, niveau). */
+function codecsDe(o) {
+  const trouve = (s) => { for (let i = 0; i + 4 < o.length; i++) if (o[i] === s.charCodeAt(0) && o[i + 1] === s.charCodeAt(1) && o[i + 2] === s.charCodeAt(2) && o[i + 3] === s.charCodeAt(3)) return i; return -1 }
+  const h = (x) => x.toString(16).padStart(2, '0')
+  const i = trouve('avcC')
+  const v = i >= 0 ? 'avc1.' + h(o[i + 5]) + h(o[i + 6]) + h(o[i + 7]) : 'avc1.64001f'
+  return trouve('mp4a') >= 0 ? v + ', mp4a.40.2' : v
+}
+/**
+ * Lit le film `id` en morceaux dans `media`, à partir de `position`. Garde ~30 s d'avance, oublie ce qui est loin
+ * derrière (la mémoire du téléphone), suit les sauts. `signaler(message)` : une erreur à montrer.
+ */
+async function lireEnMorceaux(media, id, position, signaler) {
+  const d = await api('/api/v1/video/' + encodeURIComponent(id), { methode: 'POST', corps: {} })
+  const ms = new MSE()
+  // ManagedMediaSource (iPhone) le demande ; AirPlay ne saurait de toute façon pas lire ces morceaux.
+  media.disableRemotePlayback = true
+  media.dataset.morceaux = '1'
+  media.src = URL.createObjectURL(ms)
+  await new Promise((ok) => ms.addEventListener('sourceopen', ok, { once: true }))
+  const charger = async (n) => {
+    const r = await fetch(d.base + n + '?t=' + encodeURIComponent(d.t), { cache: 'no-store' })
+    if (!r.ok) throw new Error(T('ici.morceauEchec'))
+    return new Uint8Array(await r.arrayBuffer())
+  }
+  let suivant = Math.max(0, Math.min(d.morceaux - 1, Math.floor((position || 0) / d.segment)))
+  etat(T('ici.chargement'), true)
+  const premier = await charger(suivant)
+  const type = 'video/mp4; codecs="' + codecsDe(premier) + '"'
+  if (MSE.isTypeSupported && !MSE.isTypeSupported(type)) throw new Error(T('fiche.formatIci'))
+  const sb = ms.addSourceBuffer(type)
+  sb.mode = 'segments'
+  ms.duration = d.duree
+  const attendreSb = () => new Promise((ok) => (sb.updating ? sb.addEventListener('updateend', ok, { once: true }) : ok()))
+  const ajouter = async (o) => { await attendreSb(); sb.appendBuffer(o); await attendreSb() }
+  await ajouter(premier)
+  etat(T('connecte'), true)
+  suivant++
+  if (position > 0) media.currentTime = position
+  let enCours = false
+  let generation = 0
+  const avance = () => {
+    const t = media.currentTime
+    for (let i = 0; i < sb.buffered.length; i++) if (sb.buffered.start(i) <= t + 0.5 && sb.buffered.end(i) > t) return sb.buffered.end(i) - t
+    return 0
+  }
+  async function pomper() {
+    if (enCours || ms.readyState === 'closed') return
+    enCours = true
+    const g = generation
+    try {
+      while (g === generation && avance() < 30 && suivant < d.morceaux) {
+        const o = await charger(suivant)
+        if (g !== generation) break
+        if (media.currentTime > 60) { await attendreSb(); sb.remove(0, media.currentTime - 45); await attendreSb() }
+        await ajouter(o)
+        suivant++
+      }
+      if (g === generation && suivant >= d.morceaux && ms.readyState === 'open') { await attendreSb(); ms.endOfStream() }
+    } catch (e) {
+      signaler(e.message)
+    } finally {
+      enCours = false
+      // Un saut pendant le chargement : on repart de la nouvelle place.
+      if (g !== generation) setTimeout(pomper, 0)
+    }
+  }
+  media.addEventListener('timeupdate', pomper)
+  media.addEventListener('seeking', () => {
+    if (avance() > 0) return
+    generation++
+    suivant = Math.max(0, Math.floor(media.currentTime / d.segment))
+    setTimeout(pomper, 0)
+  })
+  ms.addEventListener('startstreaming', pomper)
+  pomper()
+  return d
+}
+/** Lire en morceaux plutôt qu'à l'adresse reçue ? Un film, sur un téléphone qui sait le faire : si le format ne se
+ * lit pas directement, ou si l'adresse passe par la liaison (page publiée, loin de la maison). */
+const enMorceaux = (video, url, refuse) => !!(MSE && video && capacites && capacites.modules.streaming && (refuse || (window.EntubePorte && typeof url === 'string' && url.startsWith('/'))))
+
 /** Un fichier que ce téléphone ne lit pas : on le dit, et l'on propose de le lire sur le PC. */
 function formatIllisible(id, message) {
   etat(message || T('fiche.formatIci'), false)
@@ -1168,7 +1254,7 @@ async function rendreFiche(c, id) {
   const lecteurIci = el('div')
   const lireB = capacites.modules.lecteur ? el('button', { class: 'bouton bouton--plein', disabled: !e.disponible, onclick: () => commande({ action: 'lire', ids: [id] }).then(() => { info.textContent = T('fiche.lance') }), texte: T('fiche.lire') }) : null
   const file = capacites.modules.lecteur ? el('button', { class: 'bouton', disabled: !e.disponible, onclick: () => commande({ action: 'ajouter', ids: [id] }).then(() => { info.textContent = T('fiche.ajoute') }), texte: T('fiche.file') }) : null
-  const ici = e.lisibleIci && e.disponible ? el('button', { class: 'bouton', onclick: () => lireIci(id, e.genre, lecteurIci, info), texte: T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter') }) : null
+  const ici = (e.lisibleIci || (e.enMorceaux && MSE)) && e.disponible ? el('button', { class: 'bouton', onclick: () => lireIci(id, e.genre, lecteurIci, info), texte: T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter') }) : null
   await listeHorsLigne()
   const garder = e.lisibleIci && e.disponible && capacites.modules.streaming && !HL.liste.some((x) => x.id === id)
     ? el('button', { class: 'bouton', onclick: async (ev) => { const b = ev.currentTarget; if (!(await demanderIci([{ id, titre: e.titre, artiste: e.artiste, album: e.album, piste: e.piste, duree: e.duree, vignette: e.vignette }]))) return; b.disabled = true; info.textContent = T('horsLigne.lance') }, texte: T('horsLigne.telechargerAlbum') })
@@ -1225,15 +1311,27 @@ function formulaireInfos(c, id, e, info) {
 // « Continuer sur le PC » rend la main au PC, à la même position, et arrête le téléphone.
 async function lireIci(id, genre, ou, info, options = {}) {
   try {
-    const m = await api('/api/v1/media/' + encodeURIComponent(id), { methode: 'POST', corps: {} })
+    let refuse = false
+    const m = await api('/api/v1/media/' + encodeURIComponent(id), { methode: 'POST', corps: {} }).catch((x) => {
+      if (MSE && genre === 'video' && /format/i.test(x.message)) { refuse = true; return { genre: 'video', url: null, soustitres: [] } }
+      throw x
+    })
     const video = (m.genre || genre) === 'video'
     const media = el(video ? 'video' : 'audio', { controls: true, playsinline: true, preload: 'metadata', class: 'media-ici' })
+    const url = refuse ? null : await adresseMedia(m)
+    if (enMorceaux(video, url, refuse)) {
+      if (options.prendre) commande({ action: 'pauseSeule' })
+      ou.replaceChildren(media)
+      await lireEnMorceaux(media, id, options.position || 0, (msg) => { info.textContent = msg })
+      media.play().catch(() => null)
+      return
+    }
     media.addEventListener('error', async () => { if (!(await secoursLecture(media, options.position || 0))) info.textContent = T('fiche.formatIci') })
     for (const [k, st] of (m.soustitres || []).entries()) media.append(el('track', { kind: 'subtitles', src: st.url, srclang: st.langue || 'und', label: st.langue || T('ici.soustitres'), default: k === 0 }))
     if (options.position > 0) media.addEventListener('loadedmetadata', () => { media.currentTime = options.position }, { once: true })
     if (options.prendre) commande({ action: 'pauseSeule' })
     media.dataset.tunnel = m.url
-    media.src = await adresseMedia(m)
+    media.src = url
     const rendre = capacites.modules.lecteur
       ? el('button', { class: 'bouton', onclick: () => { commande({ action: 'lire', ids: [id], position: Math.floor(media.currentTime || 0) }); media.pause(); info.textContent = T('ici.surPc') }, texte: T('ici.continuerPc') })
       : null
@@ -1283,18 +1381,27 @@ async function passerIci(id, position, rang, fileDonnee) {
     const local = await fichierHorsLigne(id)
     const meta = local ? HL.liste.find((e) => e.id === id) : null
     if (!local && window.EntubePorte) etat(T('ici.chargement'), true)
-    const m = local ? { url: URL.createObjectURL(local), genre: (meta && meta.genre) || 'audio', soustitres: [] } : await api('/api/v1/media/' + encodeURIComponent(id), { methode: 'POST', corps: {} })
-    if (m.trop && !(navigator.serviceWorker && navigator.serviceWorker.controller)) throw new Error(T('ici.tropGros'))
+    // Un film que le navigateur ne lit pas tel quel (MKV…) : refusé ici, il se lira en morceaux.
+    const item_ = file.find((x) => x.id === id)
+    let refuse = false
+    const m = local
+      ? { url: URL.createObjectURL(local), genre: (meta && meta.genre) || 'audio', soustitres: [] }
+      : await api('/api/v1/media/' + encodeURIComponent(id), { methode: 'POST', corps: {} }).catch((x) => {
+        if (MSE && /format/i.test(x.message) && (!item_ || item_.genre !== 'audio')) { refuse = true; return { genre: 'video', url: null, soustitres: [] } }
+        throw x
+      })
     const video = m.genre === 'video'
+    const url = refuse ? null : await adresseMedia(m)
+    const morceaux = !local && enMorceaux(video, url, refuse)
+    if (!morceaux && m.trop && !(navigator.serviceWorker && navigator.serviceWorker.controller)) throw new Error(T('ici.tropGros'))
     const ancien = ici.media
-    const url = await adresseMedia(m)
-    const enMemoire = url.startsWith('blob:')
+    const enMemoire = morceaux || String(url).startsWith('blob:')
     // AirPlay demande une adresse que l'appareil lit lui-même : pas avec un média venu en mémoire (essai réel :
     // l'ampli trouvé, pas de son). Ces fois-là, l'ampli se choisit dans « Écouter sur » (le PC le sert).
     const media = el(video ? 'video' : 'audio', { playsinline: true, preload: 'auto', 'x-webkit-airplay': enMemoire ? 'deny' : 'allow', class: 'media-ici', controls: video })
     media.dataset.tunnel = m.url
     for (const [k, st] of (m.soustitres || []).entries()) media.append(el('track', { kind: 'subtitles', src: st.url, srclang: st.langue || 'und', label: st.langue || T('ici.soustitres'), default: k === 0 }))
-    if (position > 0) media.addEventListener('loadedmetadata', () => { media.currentTime = position }, { once: true })
+    if (position > 0 && !morceaux) media.addEventListener('loadedmetadata', () => { media.currentTime = position }, { once: true })
     // Le PC se tait dès que le téléphone joue vraiment (pas avant : rien ne se coupe si le téléphone échoue).
     media.addEventListener('playing', () => commande({ action: 'pauseSeule' }), { once: true })
     for (const ev of ['play', 'pause', 'timeupdate', 'durationchange']) media.addEventListener(ev, majLecteur)
@@ -1304,6 +1411,7 @@ async function passerIci(id, position, rang, fileDonnee) {
     media.addEventListener('playing', () => api('/api/v1/recents', { methode: 'POST', corps: { id } }).catch(() => null), { once: true })
     media.addEventListener('ended', () => { if (ici.rang + 1 >= ici.file.length) ecrireLocal(REPRISE_CLE, null); sauterIci(1) })
     media.addEventListener('error', async () => {
+      if (media.dataset.morceaux) { ici.info = T('fiche.formatIci'); majLecteur(); return formatIllisible(id) }
       if (await secoursLecture(media, position)) return
       // Trop gros pour venir en entier : le dire (ce n'est pas le format) ; sinon, le format.
       if (media.dataset.trop) { ici.info = T('ici.tropGros'); majLecteur(); return etat(T('ici.tropGros'), false) }
@@ -1326,8 +1434,13 @@ async function passerIci(id, position, rang, fileDonnee) {
     if (media.remote && media.remote.watchAvailability) {
       media.remote.watchAvailability((dispo) => { ici.distanteDispo = dispo; majSortie() }).catch(() => { ici.distanteDispo = false })
     }
-    media.src = url
     if (ancien) { if (ancien.src.startsWith('blob:')) URL.revokeObjectURL(ancien.src); ancien.pause(); ancien.removeAttribute('src'); ancien.load() }
+    if (morceaux) {
+      // Le lecteur se monte d'abord (la page le montre), puis les morceaux arrivent.
+      L.iciLecteur.replaceChildren(media)
+      L.iciLecteur.hidden = false
+      await lireEnMorceaux(media, id, position, (msg) => { ici.info = msg; majLecteur() })
+    } else media.src = url
     const item = file.find((x) => x.id === id)
     Object.assign(ici, { media, id, rang: rang ?? (file.findIndex((x) => x.id === id)), file, info: '', airplay: false,
       titre: (item && item.titre) || (lecteur && lecteur.id === id && lecteur.titre) || ici.titre,
