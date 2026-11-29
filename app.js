@@ -331,6 +331,7 @@ async function ouvrirFlux() {
       majLecteur()
       majReprise(false)
     })
+    source.addEventListener('droits', () => rafraichirCapacites())
     source.addEventListener('error', reprendre)
   } catch (e) {
     if (e instanceof NonAutorise) return oublierLocalement(T('appairage.retire'))
@@ -716,13 +717,29 @@ async function secoursLecture(media, position) {
   if (!window.EntubePorte || media.dataset.secours || media.src.startsWith('blob:')) return false
   media.dataset.secours = '1'
   try {
-    const b = await window.EntubePorte.enEntier(media.src.replace(location.origin, ''))
-    if (!b) return false
+    const b = await window.EntubePorte.enEntier(media.dataset.tunnel || media.src.replace(location.origin, ''))
+    if (!b) { media.dataset.trop = '1'; return false }
     media.addEventListener('loadedmetadata', () => { if (position > 0) media.currentTime = position }, { once: true })
     media.src = b
     media.play().catch(() => { ici.info = T('ici.toucherLire'); majLecteur() })
     return true
   } catch (e) { return false }
+}
+
+/**
+ * L'adresse à donner au lecteur du téléphone. Par la page publiée, à la maison, une vidéo (un film) se lit en
+ * continu par la connexion chiffrée du réseau local (certificat de ce PC installé sur le téléphone) : avance et
+ * retour comme sur le PC, sans tout charger. Sinon, l'adresse reçue (flux par la liaison, ou média en mémoire).
+ */
+async function adresseMedia(m) {
+  if (!window.EntubePorte || m.genre !== 'video' || !capacites || !capacites.https || !String(m.url).includes('/api/v1/media/')) return m.url
+  const chemin = await window.EntubePorte.chemin().catch(() => null)
+  if (chemin !== 'maison') return m.url
+  const ici_ = '/api/v1/media/' + String(m.url).split('/api/v1/media/')[1]
+  const locale = capacites.https.url.replace(/\/$/, '') + ici_
+  // Joignable (certificat accepté) ? Une demande de quelques octets le dit, sinon on garde la liaison.
+  const ok = await fetch(locale, { method: 'GET', headers: { Range: 'bytes=0-1' }, cache: 'no-store', mode: 'no-cors' }).then(() => true, () => false)
+  return ok ? locale : m.url
 }
 
 /** Un fichier que ce téléphone ne lit pas : on le dit, et l'on propose de le lire sur le PC. */
@@ -1214,8 +1231,9 @@ async function lireIci(id, genre, ou, info, options = {}) {
     media.addEventListener('error', async () => { if (!(await secoursLecture(media, options.position || 0))) info.textContent = T('fiche.formatIci') })
     for (const [k, st] of (m.soustitres || []).entries()) media.append(el('track', { kind: 'subtitles', src: st.url, srclang: st.langue || 'und', label: st.langue || T('ici.soustitres'), default: k === 0 }))
     if (options.position > 0) media.addEventListener('loadedmetadata', () => { media.currentTime = options.position }, { once: true })
-    if (options.prendre) media.addEventListener('playing', () => commande({ action: 'pauseSeule' }), { once: true })
-    media.src = m.url
+    if (options.prendre) commande({ action: 'pauseSeule' })
+    media.dataset.tunnel = m.url
+    media.src = await adresseMedia(m)
     const rendre = capacites.modules.lecteur
       ? el('button', { class: 'bouton', onclick: () => { commande({ action: 'lire', ids: [id], position: Math.floor(media.currentTime || 0) }); media.pause(); info.textContent = T('ici.surPc') }, texte: T('ici.continuerPc') })
       : null
@@ -1257,6 +1275,9 @@ const surTelephone = () => !!ici.media
 /** Passe la lecture sur ce téléphone : ce morceau (ou un autre de la file), à cette position. */
 async function passerIci(id, position, rang, fileDonnee) {
   const file = fileDonnee || (lecteur && lecteur.file) || ici.file || []
+  // On a choisi ce téléphone : le PC se tait tout de suite, sans attendre que le téléphone ait chargé (avant, le
+  // PC continuait tant que le chargement durait, et pour de bon si le téléphone échouait).
+  if (lecteur && lecteur.id && !lecteur.enPause) commande({ action: 'pauseSeule' })
   try {
     // Déjà sur le téléphone (§ 19.9) : la copie locale, sans réseau.
     const local = await fichierHorsLigne(id)
@@ -1266,7 +1287,12 @@ async function passerIci(id, position, rang, fileDonnee) {
     if (m.trop && !(navigator.serviceWorker && navigator.serviceWorker.controller)) throw new Error(T('ici.tropGros'))
     const video = m.genre === 'video'
     const ancien = ici.media
-    const media = el(video ? 'video' : 'audio', { playsinline: true, preload: 'auto', 'x-webkit-airplay': 'allow', class: 'media-ici', controls: video })
+    const url = await adresseMedia(m)
+    const enMemoire = url.startsWith('blob:')
+    // AirPlay demande une adresse que l'appareil lit lui-même : pas avec un média venu en mémoire (essai réel :
+    // l'ampli trouvé, pas de son). Ces fois-là, l'ampli se choisit dans « Écouter sur » (le PC le sert).
+    const media = el(video ? 'video' : 'audio', { playsinline: true, preload: 'auto', 'x-webkit-airplay': enMemoire ? 'deny' : 'allow', class: 'media-ici', controls: video })
+    media.dataset.tunnel = m.url
     for (const [k, st] of (m.soustitres || []).entries()) media.append(el('track', { kind: 'subtitles', src: st.url, srclang: st.langue || 'und', label: st.langue || T('ici.soustitres'), default: k === 0 }))
     if (position > 0) media.addEventListener('loadedmetadata', () => { media.currentTime = position }, { once: true })
     // Le PC se tait dès que le téléphone joue vraiment (pas avant : rien ne se coupe si le téléphone échoue).
@@ -1279,6 +1305,8 @@ async function passerIci(id, position, rang, fileDonnee) {
     media.addEventListener('ended', () => { if (ici.rang + 1 >= ici.file.length) ecrireLocal(REPRISE_CLE, null); sauterIci(1) })
     media.addEventListener('error', async () => {
       if (await secoursLecture(media, position)) return
+      // Trop gros pour venir en entier : le dire (ce n'est pas le format) ; sinon, le format.
+      if (media.dataset.trop) { ici.info = T('ici.tropGros'); majLecteur(); return etat(T('ici.tropGros'), false) }
       ici.info = T('fiche.formatIci')
       majLecteur()
       formatIllisible(id)
@@ -1298,7 +1326,7 @@ async function passerIci(id, position, rang, fileDonnee) {
     if (media.remote && media.remote.watchAvailability) {
       media.remote.watchAvailability((dispo) => { ici.distanteDispo = dispo; majSortie() }).catch(() => { ici.distanteDispo = false })
     }
-    media.src = m.url
+    media.src = url
     if (ancien) { if (ancien.src.startsWith('blob:')) URL.revokeObjectURL(ancien.src); ancien.pause(); ancien.removeAttribute('src'); ancien.load() }
     const item = file.find((x) => x.id === id)
     Object.assign(ici, { media, id, rang: rang ?? (file.findIndex((x) => x.id === id)), file, info: '', airplay: false,
@@ -1606,7 +1634,16 @@ function majAppareils(cible) {
       : null,
     dif ? el('button', { class: 'bouton bouton--alerte', onclick: () => commande({ action: 'revenirIci' }), texte: T('lecture.arreterDiffusion', { nom: dif.nom }) }) : null,
     tel ? el('p', { class: 'discret', texte: T(ici.airplay ? 'ici.surAirplay' : 'ici.surTelephone') }) : null,
-    !liste.length && !tel ? el('p', { class: 'discret', texte: T('lecture.aucunAppareil') }) : null].filter(Boolean))
+    !liste.length && !tel ? el('p', { class: 'discret', texte: T('lecture.aucunAppareilTel') }) : null,
+    // Les appareils du réseau (ampli, télé) : le PC les cherche, puis leur envoie la lecture (diffusion).
+    capacites && capacites.modules.lecteur ? el('button', { class: 'bouton bouton--doux', onclick: (ev) => chercherAppareils(ev.currentTarget, dans) }, icone('appareil'), T('lecture.chercherAppareils')) : null].filter(Boolean))
+}
+async function chercherAppareils(bouton, dans) {
+  bouton.disabled = true
+  bouton.lastChild.textContent = T('lecture.rechercheEnCours')
+  commande({ action: 'chercherAppareils' })
+  // Le PC cherche une dizaine de secondes ; la liste se redessine quand son état arrive.
+  setTimeout(() => { bouton.disabled = false; bouton.lastChild.textContent = T('lecture.chercherAppareils'); majAppareils(dans) }, 12000)
 }
 
 // ── Sharo (§ 19.11) ───────────────────────────────────────────────────
@@ -2084,6 +2121,7 @@ async function demarrer() {
   attentePorte()
   try {
     capacites = await api('/api/v1/capacites')
+    capacitesSignature = JSON.stringify(capacites.modules)
     if (finAttentePorte) { finAttentePorte(); finAttentePorte = null }
     // L'association aussi dans le cookie (le stockage de la page peut se perdre, Firefox sur iPhone).
     api('/api/v1/garder', { methode: 'POST', corps: {} }).catch(() => null)
@@ -2102,14 +2140,7 @@ async function demarrer() {
     $('#vue').replaceChildren(el('div', { class: 'note' }, el('p', { texte: T(reveil ? 'porte.reveil' : 'injoignable') }), raison, el('button', { class: 'bouton bouton--doux', onclick: () => demarrer(), texte: T('reessayer') })))
     return setTimeout(demarrer, 5000)
   }
-  const nav = $('#nav')
-  nav.replaceChildren()
-  // Seulement ce que l'appareil a le droit de faire : pas de bouton qui ne mènerait nulle part.
-  const vues = ['ecouter', capacites.modules.bibliotheque && 'bibliotheque', capacites.modules.bibliotheque && 'rechercher', capacites.modules.sharo && 'sharo', 'reglages'].filter(Boolean)
-  for (const v of vues) nav.append(el('button', { 'data-vue': v, onclick: () => afficher(v) }, icone(v), el('span', { texte: T('nav.' + v) })))
-  nav.hidden = false
-  if (!$('#sortie')) $('#etat').before(el('button', { id: 'sortie', class: 'sortie', hidden: true, onclick: ouvrirSorties }))
-  majBoutonSortie()
+  construireNav()
   construireLecteur()
   if (capacites.modules.lecteur) {
     api('/api/v1/lecteur').then((r) => { lecteur = r.lecteur; recuA = performance.now(); majLecteur() }).catch(() => null)
@@ -2118,14 +2149,58 @@ async function demarrer() {
   afficher(capacites.modules.bibliotheque ? 'bibliotheque' : 'ecouter')
 }
 
+/** Les onglets : seulement ce que l'appareil a le droit de faire (pas de bouton qui ne mènerait nulle part). */
+function construireNav() {
+  const nav = $('#nav')
+  nav.replaceChildren()
+  const vues = ['ecouter', capacites.modules.bibliotheque && 'bibliotheque', capacites.modules.bibliotheque && 'rechercher', capacites.modules.sharo && 'sharo', 'reglages'].filter(Boolean)
+  for (const v of vues) nav.append(el('button', { 'data-vue': v, 'aria-current': v === vueCourante ? 'page' : 'false', onclick: () => afficher(v) }, icone(v), el('span', { texte: T('nav.' + v) })))
+  nav.hidden = false
+  if (!$('#sortie')) $('#etat').before(el('button', { id: 'sortie', class: 'sortie', hidden: true, onclick: ouvrirSorties }))
+  majBoutonSortie()
+  return vues
+}
+
+/**
+ * Les droits ont changé sur le PC (cases cochées ou décochées) : la page les relit et se refait — onglets,
+ * boutons, vue en cours — sans nouvelle association. Prévenue par le flux d'état ; relu aussi au retour au
+ * premier plan.
+ */
+let capacitesSignature = ''
+async function rafraichirCapacites() {
+  if (!jeton || !capacites) return
+  const c = await api('/api/v1/capacites').catch((e) => { if (e instanceof NonAutorise) oublierLocalement(T('appairage.retire')); return null })
+  if (!c) return
+  const sig = JSON.stringify(c.modules)
+  if (sig === capacitesSignature) return
+  capacitesSignature = sig
+  capacites = c
+  const vues = construireNav()
+  if (!capacites.modules.streaming && surTelephone()) quitterIci(false)
+  afficher(vues.includes(vueCourante) ? vueCourante : 'ecouter')
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) rafraichirCapacites() })
+
 async function initialiser() {
   try {
     const r = await fetch('/api/v1/textes', { cache: 'no-store' }).then((x) => x.json())
     textes = r.textes || {}
     document.documentElement.lang = r.langue || 'fr'
   } catch (e) { textes = {} }
-  // Un nouveau QR remplace une ancienne association.
-  if (/[#&]a=/.test(location.hash)) return appairage(null)
+  // Un code d'association dans l'adresse. L'iPhone garde l'adresse telle qu'elle était quand on a ajouté
+  // l'application à l'écran d'accueil, code compris : à chaque ouverture, il revenait, et la page redemandait
+  // l'association (essai réel du 29 nov.). Un téléphone déjà associé (jeton encore valable, ou PC
+  // simplement injoignable) l'ignore ; sinon, c'est une nouvelle association.
+  if (/[#&]a=/.test(location.hash)) {
+    if (jeton) {
+      const valable = await api('/api/v1/capacites').then(() => true, (e) => !(e instanceof NonAutorise))
+      if (valable) {
+        history.replaceState(null, '', location.pathname + location.search)
+        return demarrer()
+      }
+    }
+    return appairage(null)
+  }
   if (!jeton) {
     // Le navigateur a perdu le jeton (Firefox sur iPhone, à sa fermeture) : le cookie d'association le rend.
     const r = await fetch('/api/v1/reprendre', { credentials: 'same-origin', cache: 'no-store' }).then((x) => (x.ok ? x.json() : null)).catch(() => null)

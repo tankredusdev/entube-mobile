@@ -317,7 +317,8 @@
       const j = sousLaPage(await new Response(r.corps).json())
       // Sans service worker (refusé par le navigateur), ou sur iPhone : le média vient en entier par la liaison,
       // puis se lit ici. Trop gros pour la mémoire : `trop`, et l'adresse du service worker reste (s'il y en a un).
-      if ((surIos || !(navigator.serviceWorker && navigator.serviceWorker.controller)) && typeof j.url === 'string' && j.url.startsWith(TUNNEL)) {
+      // Un film entier en mémoire attendrait tout le fichier : sur iPhone, seulement le son.
+      if (((surIos && j.genre !== 'video') || !(navigator.serviceWorker && navigator.serviceWorker.controller)) && typeof j.url === 'string' && j.url.startsWith(TUNNEL)) {
         const b = await enEntier(j.url).catch(() => null)
         if (b) j.url = b
         else j.trop = true
