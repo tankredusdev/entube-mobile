@@ -16,6 +16,11 @@
   const TUNNEL = BASE + 't'
   const STUN = ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478']
   const origFetch = window.fetch.bind(window)
+  // L'iPhone (et l'iPad) : son lecteur ne lit pas de façon sûre un flux reconstitué par le service worker
+  // (essai réel du 29 nov. : « impossible de lire », MP3 compris). Le média y vient en entier par la liaison.
+  const surIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  // Au-delà, un fichier entier en mémoire ferait tomber la page : « Télécharger sur ce téléphone » le range sur le disque.
+  const ENTIER_MAX = 1.5e9
   const OrigEventSource = window.EventSource
 
   // Le PC de ce téléphone : son identité de mise en relation et son relais (QR : #a=…&p=…&r=…).
@@ -310,10 +315,12 @@
     const sansCorps = r.statut === 204 || r.statut === 304 || methode === 'HEAD'
     if (methode === 'POST' && /^\/api\/v1\/media\//.test(cible) && r.statut === 200) {
       const j = sousLaPage(await new Response(r.corps).json())
-      // Sans service worker (refusé par le navigateur) : le média vient en entier par la liaison, puis se lit ici.
-      if (!(navigator.serviceWorker && navigator.serviceWorker.controller) && typeof j.url === 'string' && j.url.startsWith(TUNNEL)) {
-        const m = await requete('GET', j.url.slice(TUNNEL.length), new Headers(), null)
-        if (m.statut === 200) j.url = URL.createObjectURL(await new Response(m.corps).blob())
+      // Sans service worker (refusé par le navigateur), ou sur iPhone : le média vient en entier par la liaison,
+      // puis se lit ici. Trop gros pour la mémoire : `trop`, et l'adresse du service worker reste (s'il y en a un).
+      if ((surIos || !(navigator.serviceWorker && navigator.serviceWorker.controller)) && typeof j.url === 'string' && j.url.startsWith(TUNNEL)) {
+        const b = await enEntier(j.url).catch(() => null)
+        if (b) j.url = b
+        else j.trop = true
         for (const st of j.soustitres || []) {
           if (typeof st.url !== 'string' || !st.url.startsWith(TUNNEL)) continue
           const x = await requete('GET', st.url.slice(TUNNEL.length), new Headers(), null).catch(() => null)
@@ -323,6 +330,33 @@
       return new Response(JSON.stringify(j), { status: 200, headers: r.entetes })
     }
     return new Response(sansCorps ? null : r.corps, { status: r.statut, headers: r.entetes })
+  }
+
+  /**
+   * Un média du PC, venu en entier par la liaison : l'adresse `blob:` à lire ; `null` s'il dépasse `ENTIER_MAX`.
+   * La progression part en événements `entube-chargement` ({ fait, total }) pour l'écran.
+   */
+  async function enEntier(url) {
+    const m = await requete('GET', url.startsWith(TUNNEL) ? url.slice(TUNNEL.length) : url, new Headers(), null)
+    if (m.statut !== 200) throw new Error(String(m.statut))
+    const total = Number(m.entetes.get('content-length')) || 0
+    if (total > ENTIER_MAX) { m.corps.cancel().catch(() => null); return null }
+    const l = m.corps.getReader()
+    const bouts = []
+    let fait = 0
+    let signale = 0
+    for (;;) {
+      const { value, done } = await l.read()
+      if (done) break
+      bouts.push(value)
+      fait += value.length
+      if (fait - signale > 256 * 1024 || fait === total) {
+        signale = fait
+        window.dispatchEvent(new CustomEvent('entube-chargement', { detail: { fait, total } }))
+      }
+    }
+    window.dispatchEvent(new CustomEvent('entube-chargement', { detail: { fait, total, fini: true } }))
+    return URL.createObjectURL(new Blob(bouts, { type: m.entetes.get('content-type') || '' }))
   }
 
   // Le flux d'état du PC (EventSource), par le tunnel.
@@ -426,6 +460,8 @@
       pcConnu = null
       if (pc) pc.close()
     },
+    /** Un média en entier par la liaison (secours quand la lecture en flux échoue) : adresse `blob:`, ou `null`. */
+    enEntier,
     /** Retrouve le PC tout de suite (retour du réseau, de veille). */
     relier: () => relie().then(() => true, () => false)
   }

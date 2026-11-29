@@ -701,6 +701,39 @@ async function surveillerActivite() {
 }
 setInterval(surveillerActivite, 30000)
 
+// Un média qui vient en entier par la liaison (page publiée, iPhone) : sa progression, en haut de l'écran.
+window.addEventListener('entube-chargement', (ev) => {
+  const d = ev.detail || {}
+  if (d.fini) return etat(T('connecte'), true)
+  etat(d.total ? T('ici.chargementPct', { pct: Math.floor((d.fait / d.total) * 100) }) : T('ici.chargement'), true)
+})
+
+/**
+ * Un média qui ne se lit pas (format, ou flux refusé par le lecteur du téléphone) : une fois, par la page
+ * publiée, on le fait venir en entier et l'on reprend à la même position. Rend `true` si l'on réessaie.
+ */
+async function secoursLecture(media, position) {
+  if (!window.EntubePorte || media.dataset.secours || media.src.startsWith('blob:')) return false
+  media.dataset.secours = '1'
+  try {
+    const b = await window.EntubePorte.enEntier(media.src.replace(location.origin, ''))
+    if (!b) return false
+    media.addEventListener('loadedmetadata', () => { if (position > 0) media.currentTime = position }, { once: true })
+    media.src = b
+    media.play().catch(() => { ici.info = T('ici.toucherLire'); majLecteur() })
+    return true
+  } catch (e) { return false }
+}
+
+/** Un fichier que ce téléphone ne lit pas : on le dit, et l'on propose de le lire sur le PC. */
+function formatIllisible(id, message) {
+  etat(message || T('fiche.formatIci'), false)
+  if (capacites && capacites.modules.lecteur && confirm((message || T('fiche.formatIci')) + '\n\n' + T('ici.lirePcPlutot'))) {
+    choisirSortie('pc', true)
+    commande({ action: 'lire', ids: [id] })
+  }
+}
+
 let rayon = 'artistes'
 async function vueBibliotheque() {
   const vue = $('#vue')
@@ -1178,7 +1211,7 @@ async function lireIci(id, genre, ou, info, options = {}) {
     const m = await api('/api/v1/media/' + encodeURIComponent(id), { methode: 'POST', corps: {} })
     const video = (m.genre || genre) === 'video'
     const media = el(video ? 'video' : 'audio', { controls: true, playsinline: true, preload: 'metadata', class: 'media-ici' })
-    media.addEventListener('error', () => { info.textContent = T('fiche.formatIci') })
+    media.addEventListener('error', async () => { if (!(await secoursLecture(media, options.position || 0))) info.textContent = T('fiche.formatIci') })
     for (const [k, st] of (m.soustitres || []).entries()) media.append(el('track', { kind: 'subtitles', src: st.url, srclang: st.langue || 'und', label: st.langue || T('ici.soustitres'), default: k === 0 }))
     if (options.position > 0) media.addEventListener('loadedmetadata', () => { media.currentTime = options.position }, { once: true })
     if (options.prendre) media.addEventListener('playing', () => commande({ action: 'pauseSeule' }), { once: true })
@@ -1228,7 +1261,9 @@ async function passerIci(id, position, rang, fileDonnee) {
     // Déjà sur le téléphone (§ 19.9) : la copie locale, sans réseau.
     const local = await fichierHorsLigne(id)
     const meta = local ? HL.liste.find((e) => e.id === id) : null
+    if (!local && window.EntubePorte) etat(T('ici.chargement'), true)
     const m = local ? { url: URL.createObjectURL(local), genre: (meta && meta.genre) || 'audio', soustitres: [] } : await api('/api/v1/media/' + encodeURIComponent(id), { methode: 'POST', corps: {} })
+    if (m.trop && !(navigator.serviceWorker && navigator.serviceWorker.controller)) throw new Error(T('ici.tropGros'))
     const video = m.genre === 'video'
     const ancien = ici.media
     const media = el(video ? 'video' : 'audio', { playsinline: true, preload: 'auto', 'x-webkit-airplay': 'allow', class: 'media-ici', controls: video })
@@ -1242,7 +1277,12 @@ async function passerIci(id, position, rang, fileDonnee) {
     // Une écoute faite ici rejoint les « Écoutés récemment » du PC (tous les téléphones les voient).
     media.addEventListener('playing', () => api('/api/v1/recents', { methode: 'POST', corps: { id } }).catch(() => null), { once: true })
     media.addEventListener('ended', () => { if (ici.rang + 1 >= ici.file.length) ecrireLocal(REPRISE_CLE, null); sauterIci(1) })
-    media.addEventListener('error', () => { ici.info = T('fiche.formatIci'); majLecteur() })
+    media.addEventListener('error', async () => {
+      if (await secoursLecture(media, position)) return
+      ici.info = T('fiche.formatIci')
+      majLecteur()
+      formatIllisible(id)
+    })
     // AirPlay (Safari) : un appareil est-il là ? le son y part-il ? Une liaison perdue met en pause : le son
     // ne revient pas en silence dans le haut-parleur du téléphone.
     if (window.WebKitPlaybackTargetAvailabilityEvent) {
@@ -1270,8 +1310,10 @@ async function passerIci(id, position, rang, fileDonnee) {
     majLecteur()
   } catch (x) {
     ici.info = x.message
-    etat(x.message, false)
     majLecteur()
+    // Refusé par le PC (format qu'un téléphone ne lit pas) : proposé sur le PC ; sinon, le message seul.
+    if (/format/i.test(x.message)) formatIllisible(id, x.message)
+    else etat(x.message, false)
   }
 }
 
@@ -1518,11 +1560,23 @@ function majBoutonSortie() {
   b.hidden = !(capacites && capacites.modules.lecteur && capacites.modules.streaming)
   const tel = prefs.sortie === 'telephone'
   b.replaceChildren(icone(tel ? 'telephone' : 'ecouter'), el('span', { texte: T(tel ? 'sortie.telephone' : 'sortie.pc') }))
-  b.setAttribute('aria-label', T('sortie.aide', { sortie: T(tel ? 'sortie.telephone' : 'sortie.pc') }))
+  b.setAttribute('aria-label', T(enVideo() ? 'ici.regarderSur' : 'ici.ecouterSur') + ' ' + T(tel ? 'sortie.telephone' : 'sortie.pc'))
   b.dataset.on = String(tel)
 }
 
-function majAppareils() {
+/** « Écouter sur » (ou « Regarder sur »), ouvert depuis le haut de l'écran, même quand rien ne joue. */
+function ouvrirSorties() {
+  ouvrirPage((c) => {
+    L.appareilsPage = el('div', { class: 'appareils' })
+    remplir(c, el('h1', { class: 'titre-page', texte: T(enVideo() ? 'ici.regarderSur' : 'ici.ecouterSur') }), L.appareilsPage)
+    majAppareils(L.appareilsPage)
+  })
+}
+/** Ce qui joue (ou jouerait) est une vidéo : « Regarder sur ». */
+const enVideo = () => { const v = etatAffiche(); return !!(v && v.genre === 'video') || !!(ici.media && ici.media.tagName === 'VIDEO') }
+
+function majAppareils(cible) {
+  const dans = cible || L.appareils
   const tel = surTelephone()
   const dif = !tel && lecteur && lecteur.diffusion
   const liste = (lecteur && lecteur.appareils) || []
@@ -1533,12 +1587,15 @@ function majAppareils() {
     choisirSortie('pc', true)
     if (tel) { quitterIci(true); setTimeout(() => commande({ action: 'diffuser', appareil: a.id }), 400) } else if (!dif || dif.id !== a.id) commande({ action: 'diffuser', appareil: a.id })
   }
-  const peutIci = capacites && capacites.modules.streaming && lecteur && lecteur.id
-  L.appareils.replaceChildren(...[
-    el('p', { class: 'discret', texte: T('ici.ecouterSur') }),
-    ligneAppareil('pc', T('lecture.cePc'), !dif && !tel, versPc),
-    ...liste.map((a) => ligneAppareil(a.id, a.nom, !!dif && dif.id === a.id, () => versAppareil(a))),
-    peutIci || tel ? ligneAppareil('ici', T('ici.ceTelephone'), tel && !ici.airplay, () => { choisirSortie('telephone', true); if (!tel) passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) }, 'telephone') : null,
+  // « Ce téléphone » toujours proposé (avec le droit de lire ici) : choisi sans rien en cours, il vaut pour la suite.
+  const peutIci = capacites && capacites.modules.streaming
+  const enCours = lecteur && lecteur.id && !lecteur.enPause
+  const fermer = () => { if (dans !== L.appareils) history.back() }
+  dans.replaceChildren(...[
+    dans === L.appareils ? el('p', { class: 'discret', texte: T(enVideo() ? 'ici.regarderSur' : 'ici.ecouterSur') }) : null,
+    ligneAppareil('pc', T('lecture.cePc'), !dif && !tel && prefs.sortie !== 'telephone', () => { versPc(); majAppareils(dans); fermer() }),
+    ...liste.map((a) => ligneAppareil(a.id, a.nom, !!dif && dif.id === a.id, () => { versAppareil(a); fermer() })),
+    peutIci || tel ? ligneAppareil('ici', T('ici.ceTelephone'), (tel && !ici.airplay) || (!tel && !dif && prefs.sortie === 'telephone'), () => { choisirSortie('telephone', true); if (!tel && enCours) passerIci(lecteur.id, lecteur.position || 0, lecteur.rang); majAppareils(dans); fermer() }, 'telephone') : null,
     // AirPlay : le sélecteur d'iOS, d'un geste ; seulement quand le téléphone joue et qu'un appareil est là.
     tel && (ici.airplayDispo || ici.airplay) && ici.media.webkitShowPlaybackTargetPicker
       ? ligneAppareil('airplay', T('ici.airplay'), ici.airplay, () => ici.media.webkitShowPlaybackTargetPicker(), 'airplay')
@@ -2051,7 +2108,7 @@ async function demarrer() {
   const vues = ['ecouter', capacites.modules.bibliotheque && 'bibliotheque', capacites.modules.bibliotheque && 'rechercher', capacites.modules.sharo && 'sharo', 'reglages'].filter(Boolean)
   for (const v of vues) nav.append(el('button', { 'data-vue': v, onclick: () => afficher(v) }, icone(v), el('span', { texte: T('nav.' + v) })))
   nav.hidden = false
-  if (!$('#sortie')) $('#etat').before(el('button', { id: 'sortie', class: 'sortie', hidden: true, onclick: () => choisirSortie(prefs.sortie === 'telephone' ? 'pc' : 'telephone') }))
+  if (!$('#sortie')) $('#etat').before(el('button', { id: 'sortie', class: 'sortie', hidden: true, onclick: ouvrirSorties }))
   majBoutonSortie()
   construireLecteur()
   if (capacites.modules.lecteur) {
