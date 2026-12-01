@@ -1708,7 +1708,6 @@ function construireLecteur() {
   })
   L.volume.addEventListener('change', () => { clearTimeout(minuterieVolume); minuterieVolume = null; envoyerVolume(); setTimeout(() => { if (tenu === 'volume') tenu = null }, 1500) })
   L.fileBouton = el('button', { class: 'lecteur__outil', 'aria-pressed': 'false', onclick: () => { fileOuverte = !fileOuverte; majFile(true) } }, icone('file'), el('span', { texte: T('lecture.file') }))
-  L.ici = el('button', { class: 'lecteur__outil', hidden: true, onclick: () => lecteur && passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) }, icone('telephone'), el('span', { texte: T('ici.passer') }))
   // Le bandeau « Joue sur » (maquette du 30 nov.) : où ça joue, et qui fait le travail ; un toucher ouvre
   // « Écouter sur ».
   L.joueIcone = el('span', { class: 'lecteur__joue-icone' })
@@ -1726,9 +1725,7 @@ function construireLecteur() {
   // Un film : reculer ou avancer de 10 s à la place d'aléatoire et répétition.
   L.recul = el('button', { class: 'commande', hidden: true, 'aria-label': T('lecture.reculer'), onclick: () => sauterDe(-10) }, icone('recul'))
   L.avance = el('button', { class: 'commande', hidden: true, 'aria-label': T('lecture.avancer'), onclick: () => sauterDe(10) }, icone('avance'))
-  L.volumeQui = el('p', { class: 'volume__qui' })
   L.volumeNote = el('p', { class: 'discret', hidden: true, texte: T('ici.volumeTelephone') })
-  L.rendre = el('button', { class: 'lecteur__rendre', hidden: true, onclick: () => { choisirSortie('pc', true); quitterIci(true) }, texte: T('ici.rendrePc') })
   L.iciInfo = el('p', { class: 'discret', role: 'status' })
   L.file = el('ol', { class: 'file', hidden: true })
   // Les feuilles (« Écouter sur », « Sous-titres et langue ») : posées sur le lecteur assombri.
@@ -1741,7 +1738,7 @@ function construireLecteur() {
     el('div', { class: 'lecteur__haut' }, L.image, L.video),
     el('div', { class: 'lecteur__bas' },
       L.pistes,
-      L.titre, L.artiste, L.infosFilm,
+      L.titre, L.artiste,
       L.position, el('div', { class: 'temps' }, L.ecoule, L.reste),
       el('div', { class: 'commandes' }, L.aleatoire,
         el('button', { class: 'commande', 'aria-label': T('lecture.precedent'), onclick: precedent }, icone('precedent')),
@@ -1749,11 +1746,12 @@ function construireLecteur() {
         el('button', { class: 'commande', 'aria-label': T('lecture.suivant'), onclick: suivant }, icone('suivant')),
         L.repetition),
       L.volumeLigne = el('div', { class: 'volume' }, icone('volumeBas'), L.volume, icone('volumeHaut')),
-      L.volumeQui, L.volumeNote, L.rendre,
+      L.volumeNote,
       // « Écouter sur » s'ouvre par le bandeau du haut, et par lui seul (retour du 1er déc. : « pourquoi une
       // double fonction ? »).
-      el('div', { class: 'lecteur__outils' }, L.fileBouton, L.ici),
-      L.file, L.iciInfo),
+      el('div', { class: 'lecteur__outils' }, L.fileBouton),
+      // Les infos d'un film, tout en bas (retour du 1er déc. : la page plus simple, les infos en bas).
+      L.file, L.iciInfo, L.infosFilm),
     L.voile, L.feuille)
   // Glisser vers le bas pour fermer, comme une feuille.
   let depart = null
@@ -1929,7 +1927,6 @@ function majLecteur() {
   // Sur le téléphone : aléatoire et répétition sont ceux du PC (pas ici) ; un film y saute de 10 s.
   const tel = surTelephone()
   const video = tel && !!ici.media && ici.media.tagName === 'VIDEO'
-  L.ici.hidden = tel || !(capacites && capacites.modules.streaming && v.id)
   L.aleatoire.hidden = L.repetition.hidden = tel
   L.recul.hidden = L.avance.hidden = !video
   // Le film prend la place de la jaquette.
@@ -1949,9 +1946,7 @@ function majLecteur() {
   const dif = v.diffusion
   L.volumeLigne.hidden = sansGain
   L.volumeNote.hidden = !sansGain
-  L.volumeQui.hidden = sansGain
-  L.volumeQui.textContent = T(tel ? 'lecture.volumeIci' : dif ? 'lecture.volumeAppareil' : 'lecture.volumePc', { nom: dif ? dif.nom : '' })
-  L.rendre.hidden = !(tel && capacites && capacites.modules.lecteur)
+  // Une seule façon de rendre la main au PC : le bandeau du haut (« Écouter sur ▸ Ce PC »), pas de bouton en double.
   L.iciInfo.textContent = ici.info
   // Le bandeau : « Joue sur : Ce PC », « … : Denon (par le PC) », « … : Ce téléphone — le PC diffuse ».
   const ou = tel ? T(ici.airplay ? 'ici.airplay' : 'ici.ceTelephone') : dif ? dif.nom : T('lecture.cePc')
