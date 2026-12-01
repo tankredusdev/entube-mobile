@@ -1683,6 +1683,7 @@ function construireLecteur() {
   L.image = vignette(null, 'lecteur__image')
   L.titre = el('h2', { class: 'lecteur__titre' })
   L.artiste = el('button', { class: 'lecteur__artiste', onclick: () => { const v = etatAffiche(); if (v && v.artiste) ouvrirArtiste(v.artiste) } })
+  L.infosFilm = el('div', { hidden: true })
   L.position = el('input', { type: 'range', min: '0', max: '1', value: '0', class: 'curseur', 'aria-label': T('lecture.position') })
   L.position.addEventListener('pointerdown', () => { tenu = 'position' })
   L.position.addEventListener('input', () => { L.ecoule.textContent = duree(Number(L.position.value)) })
@@ -1740,7 +1741,7 @@ function construireLecteur() {
     el('div', { class: 'lecteur__haut' }, L.image, L.video),
     el('div', { class: 'lecteur__bas' },
       L.pistes,
-      L.titre, L.artiste,
+      L.titre, L.artiste, L.infosFilm,
       L.position, el('div', { class: 'temps' }, L.ecoule, L.reste),
       el('div', { class: 'commandes' }, L.aleatoire,
         el('button', { class: 'commande', 'aria-label': T('lecture.precedent'), onclick: precedent }, icone('precedent')),
@@ -1895,6 +1896,11 @@ function majLecteur() {
     L.miniTitre.textContent = L.titre.textContent = v.titre
     L.miniArtiste.textContent = v.artiste || ''
     L.artiste.textContent = v.artiste || ''
+    L.artiste.hidden = !v.artiste
+    // Un film : ses infos sous le titre (lues à la fiche, une fois).
+    L.infosFilm.hidden = true
+    const id = v.id
+    infosDe(id).then((e) => { if (e && e.genre === 'video' && idAffiche === id) { L.infosFilm.replaceChildren(blocInfosFilm(e)); L.infosFilm.hidden = false } })
     majEnLecture()
   }
   const pause = !!v.enPause
@@ -2130,6 +2136,32 @@ async function chercherAppareils(bouton, dans) {
   setTimeout(() => { bouton.disabled = false; bouton.lastChild.textContent = T('lecture.chercherAppareils'); majAppareils(dans) }, 12000)
 }
 
+// ── Les infos d'un film, sous la jaquette (demande du 1er déc.) ──
+// Année · genres · durée, la réalisation, les premiers rôles, le résumé (trois lignes, un toucher le déplie).
+// La fiche de l'élément est lue une fois, gardée pour les 50 derniers.
+const INFOS = new Map()
+function infosDe(id) {
+  if (!id) return Promise.resolve(null)
+  if (!INFOS.has(id)) {
+    INFOS.set(id, api('/api/v1/element/' + encodeURIComponent(id)).catch(() => null))
+    if (INFOS.size > 50) INFOS.delete(INFOS.keys().next().value)
+  }
+  return INFOS.get(id)
+}
+function blocInfosFilm(e) {
+  const o = e.oeuvre || {}
+  const credits = o.credits || []
+  const noms = (role, n) => credits.filter((c) => c.role === role).map((c) => c.nom).filter(Boolean).slice(0, n).join(', ')
+  const meta = [o.annee || e.annee, (o.genres || []).slice(0, 3).join(', '), e.duree ? duree(e.duree) : null].filter(Boolean).join(' · ')
+  const real = noms('realisation', 2)
+  const avec = noms('interpretation', 3)
+  return el('div', { class: 'infos-film' },
+    meta ? el('p', { class: 'infos-film__meta', texte: meta }) : null,
+    real ? el('p', { class: 'infos-film__equipe', texte: T('infos.realisation', { noms: real }) }) : null,
+    avec ? el('p', { class: 'infos-film__equipe', texte: T('infos.avec', { noms: avec }) }) : null,
+    o.description ? el('p', { class: 'infos-film__resume', texte: o.description, onclick: (ev) => ev.currentTarget.classList.toggle('ouvert') }) : null)
+}
+
 // ── La navigation « Molette » (maquette du 1er déc.) ──────────────────────
 // Un autre visage d'EnTube Mobile, à la manière d'un baladeur à molette : un écran de listes, une molette qu'on
 // fait tourner du doigt (un cran tous les 24°), un bouton au centre. Classique ou Molette se choisit et se
@@ -2194,7 +2226,9 @@ async function molLignes(n) {
   const cle = JSON.stringify(n)
   if (MOL.cache.has(cle)) return MOL.cache.get(cle)
   const m = capacites.modules
-  const titres = (l, petit) => { connaitre(l); const ids = l.map((x) => x.id); return l.map((x) => ({ texte: x.titre || '—', petit: petit ? petit(x) : '', lire: { ids, id: x.id }, id: x.id })) }
+  const titres = (l, petit) => { connaitre(l); const ids = l.map((x) => x.id); return l.map((x) => ({ texte: x.titre || '—', petit: petit ? petit(x) : '', lire: { ids, id: x.id }, id: x.id, img: x.vignette ? x.id : null, video: x.genre === 'video' })) }
+  // Un film : son année à droite ; un morceau : son artiste.
+  const artisteOuAnnee = (x) => (x.genre === 'video' ? String(x.annee || '') : x.artiste || '')
   let l = []
   let garder = true
   if (n.type === 'racine') {
@@ -2218,22 +2252,22 @@ async function molLignes(n) {
       { texte: T('biblio.titres'), ouvre: { type: 'titres', genre: 'audio', titre: T('biblio.titres') } },
       { texte: T('album.aleatoire'), action: () => molAleatoire() }]
   } else if (n.type === 'artistes') {
-    l = (await api('/api/v1/artistes')).map((a) => ({ texte: a.nom, petit: String(a.albums || ''), ouvre: { type: 'artiste', nom: a.nom, titre: a.nom } }))
+    l = (await api('/api/v1/artistes')).map((a) => ({ texte: a.nom, petit: String(a.albums || ''), img: a.vignette || null, rond: true, ouvre: { type: 'artiste', nom: a.nom, titre: a.nom } }))
   } else if (n.type === 'artiste') {
-    l = (await api('/api/v1/albums?artiste=' + encodeURIComponent(n.nom))).map((a) => ({ texte: a.album, petit: a.annee ? String(a.annee) : '', ouvre: { type: 'album', artiste: a.artiste, nom: a.album, titre: a.album } }))
+    l = (await api('/api/v1/albums?artiste=' + encodeURIComponent(n.nom))).map((a) => ({ texte: a.album, petit: a.annee ? String(a.annee) : '', img: a.vignette || null, ouvre: { type: 'album', artiste: a.artiste, nom: a.album, titre: a.album } }))
   } else if (n.type === 'albums') {
-    l = (await api('/api/v1/albums')).map((a) => ({ texte: a.album, petit: a.artiste, ouvre: { type: 'album', artiste: a.artiste, nom: a.album, titre: a.album } }))
+    l = (await api('/api/v1/albums')).map((a) => ({ texte: a.album, petit: a.artiste, img: a.vignette || null, ouvre: { type: 'album', artiste: a.artiste, nom: a.album, titre: a.album } }))
   } else if (n.type === 'album') {
     l = titres(await api('/api/v1/album?artiste=' + encodeURIComponent(n.artiste) + '&nom=' + encodeURIComponent(n.nom)), (x) => duree(x.duree))
   } else if (n.type === 'titres') {
     // Par pages de la bibliothèque : la suivante arrive quand on approche du bas (`molPlus`).
     const p = await api('/api/v1/bibliotheque?genre=' + n.genre + '&page=0')
-    l = titres(p.elements, (x) => x.artiste || '')
+    l = titres(p.elements, artisteOuAnnee)
     l.suite = { genre: n.genre, page: 0, total: p.total, taille: p.taille }
   } else if (n.type === 'recents' || n.type === 'favoris') {
     garder = false
     const r = await api('/api/v1/raccourcis')
-    l = titres(r[n.type] || [], (x) => x.artiste || '')
+    l = titres(r[n.type] || [], artisteOuAnnee)
   } else if (n.type === 'horsLigne') {
     garder = false
     await listeHorsLigne()
@@ -2264,7 +2298,7 @@ async function molPlus() {
     s.page++
     const tout = [...MOL.lignes.map((x) => x.id), ...p.elements.map((x) => x.id)]
     for (const x of MOL.lignes) x.lire.ids = tout
-    MOL.lignes.push(...p.elements.map((x) => ({ texte: x.titre || '—', petit: x.artiste || '', lire: { ids: tout, id: x.id }, id: x.id })))
+    MOL.lignes.push(...p.elements.map((x) => ({ texte: x.titre || '—', petit: x.genre === 'video' ? String(x.annee || '') : x.artiste || '', lire: { ids: tout, id: x.id }, id: x.id, img: x.vignette ? x.id : null, video: x.genre === 'video' })))
     molDessiner()
   } catch (e) { /* le bas de la liste attendra */ } finally { MOL.chargeSuite = false }
 }
@@ -2343,7 +2377,7 @@ async function molDessiner() {
     const li = el('li', { class: 'mol-ligne', 'aria-selected': String(i === sel), 'data-i': String(i) },
       x.lire ? el('span', { class: 'mol-fond mol-fond--pc', texte: '▶ ' + T('molette.surPc') }) : null,
       x.lire ? el('span', { class: 'mol-fond mol-fond--ici', texte: T('molette.ici') + ' ▶' }) : null,
-      el('span', { class: 'mol-contenu' }, el('span', { class: 'mol-texte', texte: x.texte }), x.petit ? el('small', { texte: x.petit }) : null, x.coche ? icone('coche') : x.ouvre ? el('span', { class: 'mol-chevron', texte: '›' }) : null))
+      el('span', { class: 'mol-contenu' }, 'img' in x ? vignette(x.img, 'mol-mini' + (x.rond ? ' mol-mini--rond' : '') + (x.video ? ' mol-mini--video' : '')) : null, el('span', { class: 'mol-texte', texte: x.texte }), x.petit ? el('small', { texte: x.petit }) : null, x.coche ? icone('coche') : x.ouvre ? el('span', { class: 'mol-chevron', texte: '›' }) : null))
     brancherLigneMolette(li)
     return li
   }))
@@ -2362,7 +2396,10 @@ function molDessinerLecture() {
     MOL.corps.replaceChildren(el('div', { class: 'mol-lecture' },
       x.image, el('div', { class: 'mol-lecture__textes' }, x.titre, x.artiste, x.ou),
       el('div', { class: 'mol-progression' }, x.barre), el('div', { class: 'mol-temps' }, x.ecoule, x.reste),
-      el('div', { class: 'mol-volume' }, icone('volumeBas'), el('div', { class: 'mol-progression' }, x.vol), x.volNombre)))
+      el('div', { class: 'mol-volume' }, icone('volumeBas'), el('div', { class: 'mol-progression' }, x.vol), x.volNombre)),
+      x.infos = el('div', { class: 'mol-infos' }))
+    const id = v.id
+    infosDe(id).then((e) => { if (e && e.genre === 'video' && MOL.corps.dataset.id === String(id)) x.infos.replaceChildren(blocInfosFilm(e)) })
   }
   const x = MOL.lecture
   x.titre.textContent = v.titre
