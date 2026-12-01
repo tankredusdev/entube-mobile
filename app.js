@@ -27,7 +27,7 @@ let lecteur = null
 // Quand le dernier état du PC est arrivé : la position avance d'elle-même entre deux envois (§ 19.6).
 let recuA = 0
 setInterval(() => { if (lecteur && !lecteur.enPause && !document.hidden) majLecteur() }, 500)
-let vueCourante = 'ecouter'
+let vueCourante = 'accueil'
 // Le dernier échange réussi avec le PC (appel ou état reçu) : pour la carte « Connexion ».
 let derniereSynchro = 0
 
@@ -116,6 +116,8 @@ const el = (tag, attrs, ...enfants) => {
     if (v === null || v === undefined || v === false) continue
     if (k.startsWith('on')) e.addEventListener(k.slice(2), v)
     else if (k === 'texte') e.textContent = v
+    // Par l'objet `style` (la politique de la page publiée refuse l'attribut `style` écrit tel quel).
+    else if (k === 'style') e.style.cssText = v
     else e.setAttribute(k, v === true ? '' : v)
   }
   for (const x of enfants.flat()) if (x !== null && x !== undefined && x !== false) e.append(x instanceof Node ? x : document.createTextNode(String(x)))
@@ -123,48 +125,75 @@ const el = (tag, attrs, ...enfants) => {
 }
 /** Remplace le contenu de `c` ; un `null`, `undefined` ou `false` passé est ignoré (et ne s'affiche pas « null »). */
 const remplir = (c, ...enfants) => c.replaceChildren(...enfants.flat().filter((x) => x !== null && x !== undefined && x !== false))
+// Les icônes (maquette v2 du 1er déc.) : un seul jeu, au trait arrondi ; les parties `.p` sont pleines.
 const ICONES = {
-  ecouter: 'M12 3a9 9 0 0 0-9 9v5a3 3 0 0 0 3 3h2v-7H5v-1a7 7 0 0 1 14 0v1h-3v7h2a3 3 0 0 0 3-3v-5a9 9 0 0 0-9-9z',
-  bibliotheque: 'M4 4h4v16H4zM10 4h4v16h-4zM16 5l4 1-3 14-4-1z',
-  rechercher: 'M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
-  sharo: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-7 1.7-7 4v3h14v-3c0-2.3-3.7-4-7-4zm8-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm1 2h-1.2a5.5 5.5 0 0 1 1.7 4v3H22v-3c0-2-2-3.6-4-4z',
-  reglages: 'M4 6h10v2H4zm14 0h2v2h-2zM4 11h2v2H4zm6 0h10v2H10zM4 16h10v2H4zm14 0h2v2h-2zM14 4h4v6h-4zM6 9h4v6H6zm8 5h4v6h-4z',
-  lecture: 'M8 5v14l11-7z',
-  pause: 'M7 5h4v14H7zM13 5h4v14h-4z',
-  suivant: 'M6 5l9 7-9 7zM16 5h2v14h-2z',
-  precedent: 'M18 5l-9 7 9 7zM6 5h2v14H6z',
-  aleatoire: 'M16 4h4v4h-2V7.4l-4.3 4.3-1.4-1.4L16.6 6H16zM4 6h3.6l9 10H18v-1h2v4h-4v-2h-.4l-9-10H4zm0 12h3.6l2.3-2.6 1.4 1.4L8.4 20H4z',
-  repetition: 'M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z',
-  file: 'M3 6h12v2H3zm0 5h12v2H3zm0 5h8v2H3zm14-2l5 3-5 3z',
-  appareil: 'M3 5h18v11H3zm2 2v7h14V7zM8 18h8v2H8z',
-  bas: 'M6 9l6 6 6-6',
-  volumeBas: 'M4 9h4l5-4v14l-5-4H4z',
-  volumeHaut: 'M4 9h4l5-4v14l-5-4H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z',
-  coche: 'M9 16.2l-3.5-3.5L4 14.2l5 5 11-11-1.5-1.5z',
-  telephone: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 2v16h10V4zm4 13h2v2h-2z',
-  airplay: 'M3 4h18v12h-4v-2h2V6H5v8h2v2H3zm9 9l6 7H6z',
-  soustitres: 'M3 5h18v14H3zm2 2v10h14V7zm2 6h4v2H7zm6 0h4v2h-4z',
-  langue: 'M4 4h16v12H9l-5 4z',
-  plein: 'M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z',
-  recul: 'M11 18V6l-8.5 6zm9 0V6l-8.5 6z',
-  avance: 'M4 18l8.5-6L4 6zm9 0l8.5-6L13 6z',
-  droite: 'M9 6l6 6-6 6',
-  stop: 'M6 6h12v12H6z',
-  partager: 'M12 3l4 4h-3v7h-2V7H8zM5 10h3v2H6v8h12v-8h-2v-2h3v12H5z',
-  telecharger: 'M11 3h2v9l3-3 1.4 1.4L12 15.8 6.6 10.4 8 9l3 3zM5 18h14v2H5z',
-  coeur: 'M12 21l-1.5-1.3C5.4 15.1 2 12.1 2 8.4 2 5.4 4.4 3 7.4 3c1.7 0 3.4.8 4.6 2.1C13.2 3.8 14.9 3 16.6 3 19.6 3 22 5.4 22 8.4c0 3.7-3.4 6.7-8.5 11.3z',
-  molette: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 6a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
-  crayon: 'M3 17.2V21h3.8l11-11-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z',
-  synchro: 'M12 4a8 8 0 0 1 7.7 6h-2.1A6 6 0 0 0 7.8 7.8L10 10H4V4l2.4 2.4A8 8 0 0 1 12 4zm-7.7 10h2.1a6 6 0 0 0 9.8 2.2L14 14h6v6l-2.4-2.4A8 8 0 0 1 4.3 14z'
+  accueil: '<path d="M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z"/>',
+  musique: '<path d="M9 18V5.5l11-2V16"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 4v16M16.5 4v16M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/>',
+  serie: '<rect x="2.5" y="6" width="19" height="13" rx="2"/><path d="m8.5 2.5 3.5 3.5 3.5-3.5"/>',
+  sharo: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.2 14.3c2 .8 3.3 2.9 3.3 5.7"/>',
+  rechercher: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.7-4.7"/>',
+  reglages: '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>',
+  molette: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.2"/><path d="M12 4.6v1.2M12 18.2v1.2M4.6 12h1.2M18.2 12h1.2"/>',
+  lecture: '<path class="p" d="M7.5 4.8v14.4a.8.8 0 0 0 1.2.7l11.4-7.2a.8.8 0 0 0 0-1.4L8.7 4.1a.8.8 0 0 0-1.2.7z"/>',
+  pause: '<rect class="p" x="6" y="4.5" width="4.2" height="15" rx="1.2"/><rect class="p" x="13.8" y="4.5" width="4.2" height="15" rx="1.2"/>',
+  suivant: '<path class="p" d="M3.5 6.3v11.4a.7.7 0 0 0 1.1.6L12 13v4.7a.7.7 0 0 0 1.1.6l8.2-5.7a.7.7 0 0 0 0-1.2L13.1 5.7a.7.7 0 0 0-1.1.6V11L4.6 5.7a.7.7 0 0 0-1.1.6z"/>',
+  precedent: '<path class="p" d="M20.5 6.3v11.4a.7.7 0 0 1-1.1.6L12 13v4.7a.7.7 0 0 1-1.1.6l-8.2-5.7a.7.7 0 0 1 0-1.2l8.2-5.7a.7.7 0 0 1 1.1.6V11l7.4-5.3a.7.7 0 0 1 1.1.6z"/>',
+  aleatoire: '<path d="M3 7h2.5c4.5 0 6.5 10 11 10H21M18 14l3 3-3 3M3 17h2.5c1.6 0 2.9-1.3 4-3M13.4 9.3C14.4 8 15.4 7 17 7h4M18 4l3 3-3 3"/>',
+  repetition: '<path d="M4 11.5V10a3.5 3.5 0 0 1 3.5-3.5H20M17 3.5l3 3-3 3M20 12.5V14a3.5 3.5 0 0 1-3.5 3.5H4M7 20.5l-3-3 3-3"/>',
+  ajouter: '<path d="M12 5v14M5 12h14"/>',
+  coeur: '<path d="M12 20.3s-7.8-4.6-7.8-10.4A4.4 4.4 0 0 1 12 7.1a4.4 4.4 0 0 1 7.8 2.8c0 5.8-7.8 10.4-7.8 10.4z"/>',
+  telecharger: '<path d="M12 3.5v12M7 10.5l5 5 5-5M5 20.5h14"/>',
+  partager: '<path d="M12 15V3.5M7.5 8 12 3.5 16.5 8M6 11.5H5v9h14v-9h-1"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.6v.2"/>',
+  plus: '<circle class="p" cx="5" cy="12" r="1.7"/><circle class="p" cx="12" cy="12" r="1.7"/><circle class="p" cx="19" cy="12" r="1.7"/>',
+  file: '<path d="M4 6h13M4 11.5h13M4 17h7"/><path class="p" d="M15 14.2v6.1a.5.5 0 0 0 .8.4l4.4-3a.5.5 0 0 0 0-.8l-4.4-3a.5.5 0 0 0-.8.3z"/>',
+  ensuite: '<path d="M4 6h10M4 11.5h7M4 17h7"/><path d="M17 9v10M12.5 14h9"/>',
+  appareil: '<rect x="2.5" y="4.5" width="12" height="10" rx="1.6"/><path d="M6 18.5h5"/><rect x="16.5" y="7" width="5" height="13" rx="1.4"/><circle cx="19" cy="16.5" r="1"/>',
+  telephone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
+  pc: '<rect x="2.5" y="4" width="19" height="12.5" rx="1.6"/><path d="M8.5 20.5h7M12 16.5v4"/>',
+  ampli: '<rect x="4.5" y="2.5" width="15" height="19" rx="2"/><circle cx="12" cy="14" r="4"/><circle cx="12" cy="7" r="1.3"/>',
+  airplay: '<path d="M6 17H4.5a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 4.5 4h15A1.5 1.5 0 0 1 21 5.5v10a1.5 1.5 0 0 1-1.5 1.5H18"/><path class="p" d="M12 14.5 17 21H7z"/>',
+  bas: '<path d="m6 9.5 6 6 6-6"/>',
+  gauche: '<path d="m14.5 5.5-6.5 6.5 6.5 6.5"/>',
+  droite: '<path d="m9.5 5.5 6.5 6.5-6.5 6.5"/>',
+  soustitres: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10.5 10.3a2.3 2.3 0 1 0 0 3.4M17.3 10.3a2.3 2.3 0 1 0 0 3.4"/>',
+  langue: '<path d="M4 5h16v11.5H10L5.5 20v-3.5H4z"/><path d="M8 9.3h8M8 12.5h5"/>',
+  stop: '<rect class="p" x="5.5" y="5.5" width="13" height="13" rx="2"/>',
+  volumeHaut: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+  volumeBas: '<path d="M5 9.5h3.5L13 5.5v13l-4.5-4H5z"/>',
+  fermer: '<path d="M6 6l12 12M18 6 6 18"/>',
+  poignee: '<path d="M6 8h12M6 12h12M6 16h12"/>',
+  recul: '<path d="M4.5 12A7.5 7.5 0 1 0 7 6.4"/><path d="M4.5 3.5v4.2h4.2"/><text class="p" x="12" y="15.2" font-size="6.6" font-weight="800" text-anchor="middle">10</text>',
+  avance: '<path d="M19.5 12A7.5 7.5 0 1 1 17 6.4"/><path d="M19.5 3.5v4.2h-4.2"/><text class="p" x="12" y="15.2" font-size="6.6" font-weight="800" text-anchor="middle">10</text>',
+  plein: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  coche: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  horloge: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>',
+  lien: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
+  soleil: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  disque: '<path d="M4 7.5h16v9.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17z"/><path d="M4 7.5 6 4.5h12l2 3"/><path d="M8 12h4"/>',
+  cle: '<circle cx="8" cy="14" r="4"/><path d="m11 11 8.5-8.5M16 6l2.5 2.5M14 8l2 2"/>',
+  installer: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 8v6M9 11l3 3 3-3"/>',
+  hub: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="3.8" r="1.8"/><circle cx="19.2" cy="16.2" r="1.8"/><circle cx="4.8" cy="16.2" r="1.8"/><path d="M12 5.6V9M17.6 15.3l-3-1.7M6.4 15.3l3-1.7"/>',
+  recu: '<path d="M4 13.5V19a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-5.5"/><path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5"/>',
+  transfert: '<path d="M4 8h14M14.5 4.5 18 8l-3.5 3.5M20 16H6M9.5 12.5 6 16l3.5 3.5"/>',
+  personne: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c0-4 3.4-6.5 7.5-6.5s7.5 2.5 7.5 6.5"/>',
+  album: '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/>',
+  clip: '<rect x="2.5" y="5.5" width="13" height="13" rx="2"/><path d="m15.5 10 6-3.5v11l-6-3.5"/>',
+  crayon: '<path d="M4 20h4L19.5 8.5l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  paroles: '<path d="M4.5 5.5h15v10H11L6.5 19.5v-4h-2z"/><path d="M8.5 9h7M8.5 12h4"/>',
+  minuteur: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 1.5M9.5 2.5h5"/>',
+  synchro: '<path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.5 3.5v3.6h-3.6M6.5 20.5v-3.6h3.6"/>',
 }
+// Les anciens noms (molette, feuilles) gardent leur dessin.
+ICONES.ecouter = ICONES.pc
+ICONES.bibliotheque = ICONES.musique
 const icone = (n) => {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   s.setAttribute('viewBox', '0 0 24 24')
   s.setAttribute('aria-hidden', 'true')
-  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-  p.setAttribute('d', ICONES[n])
-  if (n === 'bas' || n === 'droite') { p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '2.4'); p.setAttribute('stroke-linecap', 'round') } else p.setAttribute('fill', 'currentColor')
-  s.append(p)
+  s.setAttribute('class', 'ic')
+  s.innerHTML = ICONES[n] || ''
   return s
 }
 const duree = (s) => {
@@ -172,10 +201,30 @@ const duree = (s) => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = Math.floor(s % 60)
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0')
 }
+/**
+ * L'état de la liaison et les messages du moment (maquette v2 du 1er déc.) : la liaison se lit à la pastille de
+ * l'engrenage (verte, orange) ; un message passe quelques secondes sous l'en-tête, puis s'efface.
+ */
+let liaisonOk = null
+let minuterieEtat = null
+const textesLiaison = () => [T('connecte'), T('reconnexion'), T('porte.maison'), T('porte.distance'), T('porte.local')]
 const etat = (texte, ok) => {
   const e = $('#etat')
+  if (textesLiaison().includes(texte)) {
+    liaisonOk = ok === undefined ? liaisonOk : ok
+    const p = $('#pointLiaison')
+    if (p) p.dataset.ok = String(liaisonOk)
+    // Rien à dire de plus : la liaison est revenue (le message d'une coupure s'efface).
+    if (ok && e.dataset.liaison === '1') { e.classList.remove('vu'); e.dataset.liaison = '' }
+    if (ok !== false) return
+  }
   e.textContent = texte
   e.dataset.ok = ok === undefined ? '' : String(ok)
+  e.dataset.liaison = textesLiaison().includes(texte) ? '1' : ''
+  e.classList.add('vu')
+  clearTimeout(minuterieEtat)
+  // Une coupure reste dite tant qu'elle dure ; le reste s'efface.
+  if (ok !== false || !e.dataset.liaison) minuterieEtat = setTimeout(() => e.classList.remove('vu'), 3500)
 }
 /** Des lignes grises le temps du chargement (MOBILE-UI-08). */
 const squelette = (n) => el('ul', { class: 'liste', 'aria-busy': 'true', 'aria-label': T('chargement') }, Array.from({ length: n }, () => el('li', { class: 'squelette' })))
@@ -382,9 +431,11 @@ async function chargerVignette(img) {
   const url = await urlVignette(img.dataset.id)
   if (url && img.dataset.id) img.src = url
 }
+/** Une image vide (1 pixel transparent) : une pochette sans image reste un aplat, sans l'icône d'image cassée. */
+const IMAGE_VIDE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 /** Une image de pochette ; `id` : un morceau qui a une vignette (sinon, un aplat). */
 function vignette(id, classe) {
-  const img = el('img', { class: classe, alt: '', 'data-id': id || '', decoding: 'async' })
+  const img = el('img', { class: classe, alt: '', 'data-id': id || '', decoding: 'async', src: IMAGE_VIDE })
   if (id) {
     if (observateur) observateur.observe(img)
     else chargerVignette(img)
@@ -401,11 +452,18 @@ const connaitre = (l) => { for (const e of l || []) if (e && e.id) connus.set(e.
  * l'écran, ou dans le lecteur). Sans le droit de piloter le PC mais avec celui de lire ici : ici.
  */
 const jouerIci = () => !!(capacites && capacites.modules.streaming && (prefs.sortie === 'telephone' || !capacites.modules.lecteur))
-/** Ajoute à la file de ce qui joue : celle du téléphone quand il joue lui-même, sinon celle du PC. */
-function ajouterFile(ids) {
-  if (!surTelephone()) return commande({ action: 'ajouter', ids })
-  for (const id of ids) if (!ici.file.some((x) => x.id === id)) ici.file.push(connus.get(id) || { id })
-  if (L.file) majFile(true)
+/** Ajoute à la file de ce qui joue : celle du téléphone quand il joue lui-même, sinon celle du PC. `ensuite` :
+ * juste après le morceau en cours (« Lire ensuite »), sinon à la fin. */
+function ajouterFile(ids, ensuite) {
+  if (!surTelephone()) {
+    if (!ensuite) return commande({ action: 'ajouter', ids })
+    // Un PC d'avant la maquette v2 ne connaît pas « ensuite » : à la fin de sa file, plutôt que rien.
+    return api('/api/v1/lecteur', { methode: 'POST', corps: { action: 'ensuite', ids } }).catch(() => commande({ action: 'ajouter', ids }))
+  }
+  const nouveaux = ids.filter((id) => !ici.file.some((x) => x.id === id)).map((id) => connus.get(id) || { id })
+  if (ensuite) ici.file.splice(ici.rang + 1, 0, ...nouveaux)
+  else ici.file.push(...nouveaux)
+  majFile(true)
   return Promise.resolve()
 }
 function lire(ids, depuis) {
@@ -419,17 +477,71 @@ const melanger = (ids) => {
   for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]] }
   return lire(l)
 }
+/** Peut-on lancer une lecture d'ici (piloter le PC, ou lire sur le téléphone) ? */
+const peutLire = () => !!capacites && (capacites.modules.lecteur || jouerIci())
 
-/** Une ligne de titre : pochette, titre, artiste · album ; un toucher le lit (avec la suite de `liste`). */
+/**
+ * Un appui long (½ s) sur `e` appelle `f` (la feuille d'actions) ; le toucher qui le suit n'ouvre rien d'autre.
+ * Le menu du navigateur (appui long sur une image) ne s'ouvre pas à sa place.
+ */
+function appuiLong(e, f) {
+  let m = null
+  let x0 = 0
+  let y0 = 0
+  const annuler = () => { clearTimeout(m); m = null }
+  e.addEventListener('pointerdown', (ev) => {
+    x0 = ev.clientX
+    y0 = ev.clientY
+    annuler()
+    m = setTimeout(() => { m = null; e.dataset.long = '1'; if (navigator.vibrate) navigator.vibrate(10); f() }, 500)
+  })
+  e.addEventListener('pointermove', (ev) => { if (m && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10) annuler() })
+  for (const n of ['pointerup', 'pointercancel', 'pointerleave']) e.addEventListener(n, annuler)
+  e.addEventListener('click', (ev) => { if (e.dataset.long) { ev.preventDefault(); ev.stopImmediatePropagation(); e.dataset.long = '' } }, true)
+  e.addEventListener('contextmenu', (ev) => ev.preventDefault())
+  return e
+}
+/** Le ▶ posé sur une pochette ou une jaquette (maquette v2) : il lit, sans ouvrir la page. */
+const boutonLireSur = (faire, grand) => el('button', { class: 'lire-sur' + (grand ? ' lire-sur--grand' : ''), 'aria-label': T('album.lecture'), onclick: (ev) => { ev.stopPropagation(); faire() } }, icone('lecture'))
+/** Le ⤨ posé sur une grande pochette : lire au hasard. */
+const boutonMelangeSur = (faire) => el('button', { class: 'melange-sur', 'aria-label': T('album.aleatoire'), onclick: (ev) => { ev.stopPropagation(); faire() } }, icone('aleatoire'))
+/** Une tuile qui s'ouvre d'un toucher (ou de la touche Entrée), sans être un bouton : le ▶ qu'elle porte en est un. */
+function tuile(classe, ouvrir, image, titre, detail, lireSur, actions) {
+  const t = el('div', { class: 'tuile ' + (classe || ''), role: 'button', tabindex: '0', 'aria-label': titre, onclick: ouvrir, onkeydown: (ev) => { if (ev.key === 'Enter' && ev.target === ev.currentTarget) ouvrir() } },
+    el('div', { class: 'tuile__cadre' }, image, lireSur && peutLire() ? boutonLireSur(lireSur) : null),
+    el('b', { texte: titre }), detail ? el('small', { texte: detail }) : null)
+  return actions ? appuiLong(t, actions) : t
+}
+/** Les titres d'un album (gardés pour la visite) : le ▶ d'une pochette les lit sans ouvrir l'album. */
+const TITRES_ALBUM = new Map()
+function titresAlbum(artiste, album) {
+  const cle = artiste + '\u0000' + album
+  if (!TITRES_ALBUM.has(cle)) TITRES_ALBUM.set(cle, api('/api/v1/album?artiste=' + encodeURIComponent(artiste) + '&nom=' + encodeURIComponent(album)).then((l) => { connaitre(l); return l }).catch((e) => { TITRES_ALBUM.delete(cle); throw e }))
+  return TITRES_ALBUM.get(cle)
+}
+const lireAlbum = (a, auHasard) => titresAlbum(a.artiste, a.album).then((l) => (auHasard ? melanger : lire)(l.map((x) => x.id))).catch((e) => etat(e.message, false))
+const tuileAlbum = (a) => tuile('', () => ouvrirAlbum(a.artiste, a.album), vignette(a.vignette, 'tuile__image'), a.album, [a.artiste, a.annee].filter(Boolean).join(' · '),
+  () => lireAlbum(a), () => ouvrirActions({ type: 'album', artiste: a.artiste, album: a.album }))
+/** Une tuile de titre ou de film : ▶ lit (avec la suite de `liste`) ; la toucher ouvre sa fiche. */
+function tuileTitre(e, liste) {
+  connaitre(liste || [e])
+  const video = e.genre === 'video'
+  const r = lireLocal(REPRISE_CLE, null)
+  const vu = video && r && r.id === e.id && r.duree ? Math.min(100, Math.round((r.position / r.duree) * 100)) : 0
+  const image = el('div', { class: 'tuile__image-zone' }, vignette(e.vignette ? e.id : null, 'tuile__image' + (video ? ' tuile__image--video' : '')), vu ? el('span', { class: 'tuile__vu' }, el('i', { style: 'width:' + vu + '%' })) : null)
+  return tuile(video ? 'tuile--video' : '', () => ouvrirFiche(e.id), image, e.titre || '—', video ? [e.annee, e.duree ? duree(e.duree) : null].filter(Boolean).join(' · ') : e.artiste || '',
+    () => lire((liste || [e]).map((x) => x.id), e.id), () => ouvrirActions({ type: 'titre', ...e }))
+}
+
+/** Une ligne de titre : pochette, titre, artiste · album ; un toucher le lit (avec la suite de `liste`), ⋯ ouvre ses actions. */
 function ligne(e, liste) {
   connaitre(liste || [e])
-  return el('li', {}, el('button', { class: 'ligne', onclick: () => (liste && (capacites.modules.lecteur || jouerIci()) ? lire(liste.map((x) => x.id), e.id) : ouvrirFiche(e.id)) },
+  const actions = () => ouvrirActions({ type: 'titre', ...e })
+  return el('li', {}, appuiLong(el('button', { class: 'ligne', onclick: () => (liste && peutLire() ? lire(liste.map((x) => x.id), e.id) : ouvrirFiche(e.id)) },
     vignette(e.vignette ? e.id : null, e.genre === 'video' ? 'vignette vignette--video' : 'vignette'),
-    el('span', {}, el('b', { texte: e.titre || '—' }), el('small', { texte: [e.artiste, e.album, e.annee].filter(Boolean).join(' · ') }))),
-  el('button', { class: 'plus', 'aria-label': T('fiche.titre'), onclick: () => ouvrirFiche(e.id) }, '⋯'))
+    el('span', {}, el('b', { texte: e.titre || '—' }), el('small', { texte: [e.artiste, e.album, e.annee].filter(Boolean).join(' · ') }))), actions),
+  el('button', { class: 'plus', 'aria-label': T('actions.titre'), onclick: actions }, icone('plus')))
 }
-const tuileAlbum = (a) => el('button', { class: 'tuile', onclick: () => ouvrirAlbum(a.artiste, a.album) },
-  vignette(a.vignette, 'tuile__image'), el('b', { texte: a.album }), el('small', { texte: [a.artiste, a.annee].filter(Boolean).join(' · ') }))
 
 // ── Écoute hors connexion (cahier v1.8 § 19.9) ─────────────────────────
 // Les fichiers d'origine, copiés tels quels (aucune conversion), avec titre, artiste, album et pochette,
@@ -495,7 +607,7 @@ const octets = (n) => (n >= 1e9 ? (n / 1e9).toLocaleString(document.documentElem
 function majHorsLigne() {
   // Au plus quatre fois par seconde : la rubrique se redessine si elle est ouverte.
   if (HL.maj) return
-  HL.maj = setTimeout(() => { HL.maj = null; if (vueCourante === 'bibliotheque' && rayon === 'horsLigne') rendreHorsLigne($('#vue .hors-ligne')) }, 250)
+  HL.maj = setTimeout(() => { HL.maj = null; const c = $('#vue .hors-ligne'); if (c) rendreHorsLigne(c, c.dataset.genre || null) }, 250)
 }
 async function dataUrlVignette(id) {
   const b = await fetch('/api/v1/vignette/' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + jeton } }).then((x) => (x.ok ? x.blob() : null)).catch(() => null)
@@ -611,9 +723,11 @@ async function demanderIci(titres) {
   return true
 }
 /** La rubrique « Sur ce téléphone » : place, téléchargements en cours, titres gardés. */
-async function rendreHorsLigne(c) {
+async function rendreHorsLigne(c, genre) {
   if (!c) return
-  const l = await listeHorsLigne()
+  // Dans Musique, les sons ; dans Vidéos, les films (filtre ↓, maquette v2) ; dans Réglages, tout.
+  if (genre) c.dataset.genre = genre
+  const l = (await listeHorsLigne()).filter((e) => !genre || (e.genre === 'video') === (genre === 'video'))
   const place = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null
   const durable = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted().catch(() => false) : false
   const total = l.reduce((n, e) => n + (e.taille || 0), 0)
@@ -650,71 +764,79 @@ function modeHorsConnexion() {
   rendreHorsLigne(c)
 }
 
-// ── Les onglets ───────────────────────────────────────────────────────
-async function vueEcouter() {
+// ── Les onglets (maquette v2 du 1er déc.) : Accueil, Musique, Vidéos, Sharo, Rechercher ─────────────
+// Chaque fonction a une seule place : le ▶ est sur la pochette, l'endroit où ça joue se choisit au mini-lecteur,
+// les actions d'un titre ou d'un album sont dans une seule feuille.
+const titreSection = (t, plus) => el('h2', { class: 'titre-section' }, el('span', { texte: t }), plus ? el('button', { class: 'lien titre-section__plus', onclick: plus.faire, texte: plus.texte }) : null)
+
+async function vueAccueil() {
   const vue = $('#vue')
-  // Sans invitation (hors iPhone, ou page déjà installée), rien : un `null` passé à replaceChildren s'affiche « null ».
-  vue.replaceChildren(...[el('h1', { class: 'titre-page', texte: T('nav.ecouter') }), invitationIos(), carteEnCours(), el('div', { id: 'reprise' })].filter(Boolean))
+  const recents = el('div')
+  const ajouts = el('div')
+  remplir(vue, invitationIos(), el('div', { id: 'reprise' }), recents, ajouts, el('div', { id: 'activitePc' }))
   majReprise(true)
+  majActivitePc()
   if (!capacites.modules.bibliotheque) return
-  const raccourcis = el('div')
-  vue.append(raccourcis)
   api('/api/v1/raccourcis').then((r) => {
-    const section = (cle, l, n) => (l.length ? [el('h2', { class: 'titre-section', texte: T(cle) }), el('ul', { class: 'liste' }, l.slice(0, n).map((e, _, tous) => ligne(e, tous)))] : [])
-    raccourcis.replaceChildren(...section('raccourcis.recents', r.recents || [], 6), ...section('raccourcis.favoris', r.favoris || [], 10))
+    const l = (r.recents || []).slice(0, 12)
+    if (l.length) remplir(recents, titreSection(T('raccourcis.recents')), el('div', { class: 'carrousel' }, l.map((e) => tuileTitre(e, l))))
   }).catch(() => null)
-  const activite = el('div')
-  vue.append(activite)
-  api('/api/v1/activite').then((a) => {
-    if (!a.elements.length && !a.enCours) return
-    activite.replaceChildren(el('h2', { class: 'titre-section', texte: T('activite.titre') }),
-      a.enCours ? el('p', { class: 'discret', texte: T('activite.enCours', { n: a.enCours }) }) : null,
-      el('ul', { class: 'liste-cartes' }, a.elements.slice(0, 5).map(ligneActivite)))
-  }).catch(() => null)
-  vue.append(el('h2', { class: 'titre-section', texte: T('accueil.albums') }))
-  const grille = el('div', { class: 'carrousel' })
-  vue.append(grille, squelette(2))
+  remplir(ajouts, titreSection(T('accueil.albums'), { texte: T('accueil.tout'), faire: () => { rayonMusique = 'albums'; afficher('musique') } }), squelette(2))
   try {
     const albums = await api('/api/v1/albums')
-    vue.querySelector('[aria-busy]')?.remove()
-    for (const a of albums.slice(-24).reverse()) grille.append(tuileAlbum(a))
-    if (!albums.length) grille.replaceWith(el('p', { class: 'discret', texte: T('biblio.aucun') }))
+    remplir(ajouts, ajouts.firstChild, albums.length ? el('div', { class: 'carrousel' }, albums.slice(-16).reverse().map(tuileAlbum)) : el('p', { class: 'discret', texte: T('biblio.aucun') }))
   } catch (e) {
-    vue.querySelector('[aria-busy]')?.remove()
-    erreurVue(e, vue)
+    remplir(ajouts)
+    erreurVue(e, ajouts)
   }
 }
 
 /**
- * La carte « Reprendre » : ce qui jouait sur ce téléphone, et ce qui est en pause sur le PC. Redessinée
- * seulement quand ce qu'elle montre change (l'état du PC arrive plusieurs fois par seconde).
+ * « Reprendre » : ce qui jouait sur ce téléphone, et ce qui est en pause sur le PC. Un seul ▶, posé sur la
+ * jaquette : il reprend là où joue EnTube (l'appareil du mini-lecteur). Redessinée seulement quand ce qu'elle
+ * montre change (l'état du PC arrive plusieurs fois par seconde).
  */
 let repriseSignature = ''
 function majReprise(force) {
   const c = $('#reprise')
-  if (!c || vueCourante !== 'ecouter') return
+  if (!c || vueCourante !== 'accueil') return
   const r = lireLocal(REPRISE_CLE, null)
-  const ici_ = aReprendre(r) && !(ici.media && ici.id === r.id) ? r : null
+  const ici_ = aReprendre(r) && !(ici.media && ici.id === r.id) && capacites && (capacites.modules.streaming || capacites.modules.lecteur) ? r : null
   const pc = capacites && capacites.modules.lecteur && lecteur && lecteur.id && lecteur.enPause && (lecteur.position || 0) > 5 && !surTelephone() ? lecteur : null
-  const sig = [ici_ && ici_.id + '@' + ici_.position, pc && pc.id + '@' + Math.floor(pc.position || 0)].join('|')
+  const sig = [ici_ && ici_.id + '@' + ici_.position, pc && pc.id + '@' + Math.floor(pc.position || 0), prefs.sortie].join('|')
   if (!force && sig === repriseSignature) return
   repriseSignature = sig
+  const carte = (x, sous, faire) => {
+    const d = x.duree || 0
+    const avance = d ? Math.min(100, Math.round(((x.position || 0) / d) * 100)) : 0
+    return el('li', { class: 'reprise' },
+      el('div', { class: 'reprise__image' }, vignette(x.id, 'reprise__vignette'), boutonLireSur(faire)),
+      el('div', { class: 'reprise__textes' }, el('b', { texte: x.titre || '—' }), el('small', { texte: sous }),
+        d ? el('span', { class: 'reprise__barre' }, el('i', { style: 'width:' + avance + '%' })) : null))
+  }
   const lignes = []
   if (ici_) {
-    lignes.push(el('li', { class: 'carte' },
-      el('b', { texte: ici_.titre || '—' }), el('small', { class: 'discret', texte: ' · ' + T('reprise.surTelephone', { position: duree(ici_.position) }) }),
-      el('div', { class: 'rangee' },
-        capacites && capacites.modules.streaming ? el('button', { class: 'bouton bouton--plein', onclick: () => passerIci(ici_.id, ici_.position, ici_.rang, ici_.file), texte: T('reprise.ici') }) : null,
-        capacites && capacites.modules.lecteur ? el('button', { class: 'bouton', onclick: () => { commande({ action: 'lire', ids: (ici_.file.length ? ici_.file : [ici_]).map((x) => x.id), depuis: ici_.id, position: ici_.position }); ecrireLocal(REPRISE_CLE, null); majReprise(true) }, texte: T('reprise.surPc') }) : null)))
+    lignes.push(carte(ici_, T('reprise.surTelephone', { position: duree(ici_.position) }), () => {
+      const file = ici_.file && ici_.file.length ? ici_.file : [ici_]
+      if (jouerIci()) return passerIci(ici_.id, ici_.position, ici_.rang, file)
+      commande({ action: 'lire', ids: file.map((x) => x.id), depuis: ici_.id, position: ici_.position })
+      ecrireLocal(REPRISE_CLE, null)
+      majReprise(true)
+    }))
   }
-  if (pc) {
-    lignes.push(el('li', { class: 'carte' },
-      el('b', { texte: pc.titre || '—' }), el('small', { class: 'discret', texte: ' · ' + T('reprise.pcEnPause', { position: duree(pc.position || 0) }) }),
-      el('div', { class: 'rangee' },
-        el('button', { class: 'bouton bouton--plein', onclick: () => commande({ action: 'pause' }), texte: T('reprise.continuerPc') }),
-        capacites.modules.streaming ? el('button', { class: 'bouton', onclick: () => passerIci(pc.id, pc.position || 0, pc.rang), texte: T('reprise.ecouterIci') }) : null)))
-  }
-  c.replaceChildren(...(lignes.length ? [el('h2', { class: 'titre-section', texte: T('reprise.titre') }), el('ul', { class: 'liste-cartes' }, lignes)] : []))
+  if (pc) lignes.push(carte(pc, T('reprise.pcEnPause', { position: duree(pc.position || 0) }), () => (jouerIci() ? passerIci(pc.id, pc.position || 0, pc.rang - (pc.fileDebut || 0)) : commande({ action: 'pause' }))))
+  remplir(c, ...(lignes.length ? [titreSection(T('reprise.titre')), el('ul', { class: 'liste-cartes' }, lignes)] : []))
+}
+
+/** « Sur le PC » : ses téléchargements, rips et encodages en cours, sur une ligne ; un toucher ouvre le détail. */
+async function majActivitePc() {
+  const c = $('#activitePc')
+  if (!c || !capacites.modules.bibliotheque) return
+  const a = await api('/api/v1/activite').catch(() => null)
+  if (!a || !c.isConnected || (!a.enCours && !a.elements.length)) return remplir(c)
+  remplir(c, el('button', { class: 'pc-tache', onclick: () => ouvrirPage((p) => remplir(p, el('h1', { class: 'titre-page', texte: T('activite.titre') }),
+    a.enCours ? el('p', { class: 'discret', texte: T('activite.enCours', { n: a.enCours }) }) : null, el('ul', { class: 'liste-cartes' }, a.elements.slice(0, 30).map(ligneActivite)))) },
+  icone('pc'), el('span', {}, el('b', { texte: a.enCours ? T('activite.enCours', { n: a.enCours }) : T('activite.titre') }), el('small', { texte: a.elements[0] ? a.elements[0].titre || '' : '' })), icone('droite')))
 }
 
 /** Une ligne de la boîte d'activité : un téléchargement du PC, fini, en erreur ou annulé. */
@@ -910,72 +1032,131 @@ function formatIllisible(id, message) {
   }
 }
 
-let rayon = 'artistes'
-async function vueBibliotheque() {
+/** Une rangée de pastilles de filtre : une icône, et un mot quand il y a la place (♡ et ↓ : l'icône seule). */
+function puces(rayons, actif, choisir, prefixe = 'rayon.') {
+  return el('div', { class: 'puces puces--filtre', role: 'tablist' }, rayons.map(([r, ic, seule]) => el('button', { class: 'puce' + (seule ? ' puce--ronde' : ''), role: 'tab', 'aria-selected': String(actif === r), 'aria-label': T(prefixe + r), onclick: () => choisir(r) },
+    icone(ic), seule ? null : el('span', { texte: T(prefixe + r) }))))
+}
+/** Un bouton de l'en-tête propre à la vue (⤨ dans Musique, + dans Sharo). */
+const boutonTete = (ic, nom, faire) => el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': nom, title: nom, onclick: faire }, icone(ic))
+
+let rayonMusique = 'albums'
+async function vueMusique() {
   const vue = $('#vue')
-  const rayons = ['artistes', 'albums', 'titres', 'videos', ...(capacites.modules.streaming || HL.liste.length ? ['horsLigne'] : [])]
-  const segments = el('div', { class: 'segments', role: 'tablist' }, rayons.map((r) => el('button', { role: 'tab', 'aria-selected': String(rayon === r), onclick: () => { rayon = r; vueBibliotheque() }, texte: T('biblio.' + r) })))
+  const rayons = [['artistes', 'personne'], ['albums', 'album'], ['titres', 'musique'], ['favoris', 'coeur', true], ...(capacites.modules.streaming || HL.liste.length ? [['horsLigne', 'telecharger', true]] : [])]
+  if (!rayons.some((r) => r[0] === rayonMusique)) rayonMusique = 'albums'
   const corps = el('div', {}, squelette(6))
-  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.bibliotheque') }), segments, corps)
+  remplir(vue, puces(rayons, rayonMusique, (r) => { rayonMusique = r; vueMusique() }), corps)
+  if (peutLire()) actionsVue(boutonTete('aleatoire', T('musique.hasard'), toutAuHasard))
   try {
-    if (rayon === 'artistes') {
+    if (rayonMusique === 'artistes') {
       const l = await api('/api/v1/artistes')
-      corps.replaceChildren(l.length ? el('ul', { class: 'liste' }, l.map((a) => el('li', {}, el('button', { class: 'ligne', onclick: () => ouvrirArtiste(a.nom) },
+      remplir(corps, l.length ? el('ul', { class: 'liste' }, l.map((a) => el('li', {}, el('button', { class: 'ligne', onclick: () => ouvrirArtiste(a.nom) },
         vignette(a.vignette, 'vignette vignette--ronde'),
         el('span', {}, el('b', { texte: a.nom }), el('small', { texte: T('artiste.nombres', { albums: a.albums, titres: a.titres }) })))))) : el('p', { class: 'discret', texte: T('biblio.aucun') }))
-    } else if (rayon === 'albums') {
+    } else if (rayonMusique === 'albums') {
       const l = await api('/api/v1/albums')
-      corps.replaceChildren(l.length ? el('div', { class: 'grille' }, l.map(tuileAlbum)) : el('p', { class: 'discret', texte: T('biblio.aucun') }))
-    } else if (rayon === 'horsLigne') {
+      remplir(corps, l.length ? el('div', { class: 'grille' }, l.map(tuileAlbum)) : el('p', { class: 'discret', texte: T('biblio.aucun') }))
+    } else if (rayonMusique === 'favoris') {
+      const r = await api('/api/v1/raccourcis')
+      const l = (r.favoris || []).filter((x) => x.genre !== 'video')
+      remplir(corps, l.length ? el('ul', { class: 'liste' }, l.map((e) => ligne(e, l))) : el('p', { class: 'discret', texte: T('rayon.favorisVide') }))
+    } else if (rayonMusique === 'horsLigne') {
       corps.className = 'hors-ligne'
-      await rendreHorsLigne(corps)
-    } else await listeTitres(corps, rayon === 'videos' ? 'video' : 'audio')
+      await rendreHorsLigne(corps, 'audio')
+    } else await listeTitres(corps, 'audio')
   } catch (e) {
-    corps.replaceChildren()
+    remplir(corps)
+    erreurVue(e, corps)
+  }
+}
+/** ⤨ : une page de morceaux prise au hasard dans la bibliothèque, mélangée, lue là où joue EnTube. */
+async function toutAuHasard() {
+  try {
+    const p0 = await api('/api/v1/bibliotheque?genre=audio&page=0')
+    const pages = Math.max(1, Math.ceil(p0.total / p0.taille))
+    const p = pages > 1 ? await api('/api/v1/bibliotheque?genre=audio&page=' + Math.floor(Math.random() * pages)) : p0
+    connaitre(p.elements)
+    await melanger(p.elements.map((x) => x.id))
+  } catch (e) { etat(e.message, false) }
+}
+
+let rayonVideos = 'tout'
+async function vueVideos() {
+  const vue = $('#vue')
+  const rayons = [['tout', 'film'], ['film', 'film'], ['serie', 'serie'], ['clip', 'clip'], ...(capacites.modules.streaming || HL.liste.length ? [['horsLigne', 'telecharger', true]] : [])]
+  if (!rayons.some((r) => r[0] === rayonVideos)) rayonVideos = 'tout'
+  const corps = el('div', {}, squelette(4))
+  remplir(vue, puces(rayons, rayonVideos, (r) => { rayonVideos = r; vueVideos() }), corps)
+  try {
+    if (rayonVideos === 'horsLigne') {
+      corps.className = 'hors-ligne'
+      await rendreHorsLigne(corps, 'video')
+    } else await listeTitres(corps, 'video', rayonVideos === 'tout' ? null : rayonVideos)
+  } catch (e) {
+    remplir(corps)
     erreurVue(e, corps)
   }
 }
 
-/** Les titres (ou les vidéos), par pages de 60. */
-async function listeTitres(corps, genre) {
+/** Les titres (en lignes) ou les vidéos (en jaquettes), par pages de 60 ; `categorie` : un rayon des vidéos. */
+async function listeTitres(corps, genre, categorie) {
   let numero = 0
+  const video = genre === 'video'
   const total = el('p', { class: 'discret', role: 'status' })
-  const liste = el('ul', { class: 'liste' })
+  const liste = el(video ? 'div' : 'ul', { class: video ? 'grille grille--video' : 'liste' })
   const plus = el('button', { class: 'bouton', hidden: true, texte: T('biblio.plus') })
-  corps.replaceChildren(total, liste, el('p', {}, plus))
-  async function remplir() {
-    const p = await api('/api/v1/bibliotheque?genre=' + genre + '&page=' + numero)
+  const tous = []
+  remplir(corps, total, liste, el('p', {}, plus))
+  async function suite() {
+    const p = await api('/api/v1/bibliotheque?genre=' + genre + '&page=' + numero + (categorie ? '&categorie=' + categorie : ''))
     total.textContent = p.total ? T('biblio.total', { n: p.total }) : T('biblio.aucun')
-    for (const e of p.elements) liste.append(ligne(e, null))
+    tous.push(...p.elements)
+    // Un film se lit seul (sa page s'ouvre au toucher) ; un morceau, avec ceux qui suivent.
+    for (const e of p.elements) liste.append(video ? tuileTitre(e, null) : ligne(e, null))
     plus.hidden = (numero + 1) * p.taille >= p.total
   }
-  plus.addEventListener('click', () => { numero++; remplir().catch((e) => erreurVue(e, corps)) })
-  await remplir()
+  plus.addEventListener('click', () => { numero++; suite().catch((e) => erreurVue(e, corps)) })
+  await suite()
 }
 
 let recherche = ''
+let rayonRecherche = 'tout'
 let minuterie = null
 function vueRechercher() {
   const vue = $('#vue')
   const champ = el('input', { class: 'champ champ--recherche', type: 'search', placeholder: T('biblio.chercher'), value: recherche, 'aria-label': T('biblio.chercher'), enterkeyhint: 'search' })
   const resultats = el('div')
-  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.rechercher') }), champ, resultats)
   const chercher = async () => {
     recherche = champ.value
-    if (recherche.trim().length < 2) return resultats.replaceChildren()
-    resultats.replaceChildren(squelette(4))
+    if (recherche.trim().length < 2) return remplir(resultats)
+    remplir(resultats, squelette(4))
     try {
-      // La recherche unifiée (MOBILE-UI-03) : artistes, personnes, puis titres.
+      // La recherche unifiée (MOBILE-UI-03) : le meilleur résultat d'abord, puis artistes, personnes et titres.
       const r = await api('/api/v1/recherche?q=' + encodeURIComponent(recherche))
-      resultats.replaceChildren()
-      if (r.artistes.length) resultats.append(el('h2', { class: 'titre-section', texte: T('recherche.artistes') }), el('div', { class: 'puces' }, r.artistes.map((a) => el('button', { class: 'puce', onclick: () => ouvrirArtiste(a.nom) }, a.nom + ' · ' + a.titres))))
-      if (r.personnes.length) resultats.append(el('h2', { class: 'titre-section', texte: T('recherche.personnes') }), el('div', { class: 'puces' }, r.personnes.map((p) => el('button', { class: 'puce', onclick: () => ouvrirPersonne(p.wikidata) }, p.nom))))
-      resultats.append(el('h2', { class: 'titre-section', texte: T('recherche.titres') }), r.total ? el('ul', { class: 'liste' }, r.elements.map((e) => ligne(e, null))) : el('p', { class: 'discret', texte: T('biblio.aucun') }))
+      const elements = r.elements.filter((e) => rayonRecherche === 'tout' || rayonRecherche === 'personnes' ? true : e.genre === (rayonRecherche === 'videos' ? 'video' : 'audio'))
+      const artistes = rayonRecherche === 'tout' || rayonRecherche === 'musique' ? r.artistes : []
+      const personnes = rayonRecherche === 'tout' || rayonRecherche === 'personnes' ? r.personnes : []
+      remplir(resultats)
+      const meilleur = artistes[0]
+        ? el('div', { class: 'meilleur', role: 'button', tabindex: '0', onclick: () => ouvrirArtiste(artistes[0].nom) },
+          el('span', { class: 'meilleur__image', texte: (artistes[0].nom || '?').slice(0, 1).toUpperCase() }),
+          el('span', { class: 'meilleur__textes' }, el('b', { texte: artistes[0].nom }), el('small', { texte: T('recherche.artisteTitres', { n: artistes[0].titres }) })),
+          peutLire() ? el('button', { class: 'meilleur__lire', 'aria-label': T('album.lecture'), onclick: (ev) => { ev.stopPropagation(); api('/api/v1/artiste?nom=' + encodeURIComponent(artistes[0].nom)).then((a) => { connaitre(a.titres); lire(a.titres.map((x) => x.id)) }).catch((x) => etat(x.message, false)) } }, icone('lecture')) : null)
+        : null
+      if (meilleur && rayonRecherche !== 'personnes') resultats.append(meilleur)
+      if (artistes.length > 1) resultats.append(titreSection(T('recherche.artistes')), el('div', { class: 'puces' }, artistes.slice(1).map((a) => el('button', { class: 'puce', onclick: () => ouvrirArtiste(a.nom) }, a.nom + ' · ' + a.titres))))
+      if (personnes.length) resultats.append(titreSection(T('recherche.personnes')), el('div', { class: 'puces' }, personnes.map((p) => el('button', { class: 'puce', onclick: () => ouvrirPersonne(p.wikidata) }, p.nom))))
+      if (rayonRecherche !== 'personnes') resultats.append(titreSection(T('recherche.titres')), elements.length ? el('ul', { class: 'liste' }, elements.map((e) => ligne(e, null))) : el('p', { class: 'discret', texte: T('biblio.aucun') }))
     } catch (e) {
-      resultats.replaceChildren()
+      remplir(resultats)
       erreurVue(e, resultats)
     }
   }
+  const rayons = [['tout', 'rechercher'], ['musique', 'musique'], ['videos', 'film'], ['personnes', 'personne']]
+  const barre = () => puces(rayons, rayonRecherche, (x) => { rayonRecherche = x; barreEl.replaceWith(barreEl = barre()); chercher() })
+  let barreEl = barre()
+  remplir(vue, champ, barreEl, resultats)
   champ.addEventListener('input', () => {
     clearTimeout(minuterie)
     // Recherche différée : une requête quand on s'arrête de taper.
@@ -985,26 +1166,61 @@ function vueRechercher() {
   setTimeout(() => champ.focus(), 50)
 }
 
-function vueReglages() {
+/**
+ * Réglages (maquette v2) : une page posée par-dessus, ouverte par l'engrenage (sa pastille dit l'état de la
+ * liaison). Trois groupes courts — la liaison, la lecture, l'appareil — ; chaque ligne ouvre son détail.
+ */
+function ouvrirReglages() {
+  fermerFeuille()
+  fermerLecteur()
+  ouvrirPage(rendreReglages)
+}
+const ligneReglage = (ic, couleur, texte, detail, faire, fin) => el(faire ? 'button' : 'div', { class: 'reglage', onclick: faire || null },
+  el('span', { class: 'reglage__ic', style: '--c:' + couleur }, icone(ic)),
+  el('span', { class: 'reglage__texte' }, el('b', { texte }), detail ? el('small', { texte: detail }) : null),
+  fin === undefined ? icone('droite') : fin)
+const pageReglage = (titre, ...cartes) => ouvrirPage((c) => { remplir(c, el('h1', { class: 'titre-page', texte: titre }), ...cartes.map((f) => (typeof f === 'function' ? f() : f))); remplirChemin() })
+function rendreReglages(c) {
   const a = capacites.appareil
-  const droits = a.scopes.map((s) => T('droit.' + s.replace('.', '_'))).join(', ')
-  const oublier = el('button', { class: 'bouton', texte: T('reglages.oublier') })
-  oublier.addEventListener('click', async () => {
+  const theme = prefs.theme || 'pc'
+  const segment = el('span', { class: 'segment', role: 'radiogroup', 'aria-label': T('reglages.apparence') }, ['pc', 'clair', 'sombre'].map((t) => el('button', { role: 'radio', 'aria-checked': String(theme === t), onclick: (ev) => { ev.stopPropagation(); prefs.theme = t; garderPrefs(); appliquerApparence(); rendreReglages(c) }, texte: T('reglages.theme.' + t) })))
+  const qualite = prefs.qualite || 'auto'
+  const oublier = async () => {
     if (!confirm(T('reglages.oublierConfirmer'))) return
     await api('/api/v1/oublier', { methode: 'POST', corps: {} }).catch(() => null)
     oublierLocalement(null)
-  })
-  $('#vue').replaceChildren(
+  }
+  remplir(c,
     el('h1', { class: 'titre-page', texte: T('nav.reglages') }),
-    el('div', { class: 'carte' }, el('b', { texte: a.nom }), el('p', { class: 'discret', texte: T('reglages.droits', { droits }) }), oublier),
-    carteNavigation(),
-    carteConnexion(),
-    carteDonnees(),
-    carteDisponibilite(),
+    window.isSecureContext ? null : el('p', { class: 'note', texte: T('reglages.http') }),
     carteHttps(),
-    carteInstallation(),
-    window.isSecureContext ? null : el('p', { class: 'note', texte: T('reglages.http') }))
-  remplirChemin()
+    el('div', { class: 'groupe-reglages' },
+      ligneReglage('lien', 'var(--ok)', T('connexion.titre'), T(liaisonOk === false ? 'reconnexion' : window.EntubePorte ? 'reglages.parInternet' : 'reglages.reseauLocal'), () => pageReglage(T('connexion.titre'), carteConnexion, carteDisponibilite)),
+      ligneReglage('cle', '#0ea5e9', T('reglages.droitsTitre'), a.nom, () => pageReglage(T('reglages.droitsTitre'), el('div', { class: 'carte' }, el('b', { texte: a.nom }), el('p', { class: 'discret', texte: T('reglages.droits', { droits: a.scopes.map((s) => T('droit.' + s.replace('.', '_'))).join(', ') }) }))))),
+    el('div', { class: 'groupe-reglages' },
+      ligneReglage('soleil', '#7c3aed', T('reglages.apparence'), null, null, segment),
+      capacites.modules.streaming ? ligneReglage('film', 'var(--accent)', T('reglages.qualite'), T('reglages.qualite.' + qualite), () => pageReglage(T('reglages.qualite'), choixQualite)) : null,
+      ligneReglage('disque', '#f59e0b', T('donnees.titre'), T('horsLigne.resume', { n: HL.liste.length, taille: octets(HL.liste.reduce((n, e) => n + (e.taille || 0), 0)) }), () => pageReglage(T('donnees.titre'), carteDonnees, () => { const d = el('div', { class: 'hors-ligne' }); rendreHorsLigne(d); return d }))),
+    el('div', { class: 'groupe-reglages' },
+      installee() ? null : ligneReglage('installer', '#475569', T('installer.titre'), null, () => pageReglage(T('installer.titre'), carteInstallation)),
+      ligneReglage('info', '#475569', T('reglages.diagnostic'), null, () => pageReglage(T('reglages.diagnostic'), carteDiagnostic)),
+      ligneReglage('fermer', 'var(--danger)', T('reglages.oublier'), null, oublier, null)))
+}
+/** « Qualité loin de la maison » : le plafond des films en morceaux quand la liaison passe par Internet (4G). */
+function choixQualite() {
+  const choix = (q) => el('button', { class: 'appareil', 'aria-current': (prefs.qualite || 'auto') === q ? 'true' : null, onclick: () => { prefs.qualite = q; garderPrefs(); history.back() } },
+    el('span', {}, T('reglages.qualite.' + q), el('small', { texte: T('reglages.qualiteDetail.' + q) })), (prefs.qualite || 'auto') === q ? icone('coche') : null)
+  return el('div', {}, el('p', { class: 'discret', texte: T('reglages.qualiteAide') }), el('div', { class: 'liste-choix' }, ['auto', 'haute', 'moyenne', 'basse'].map(choix)))
+}
+/** Le diagnostic à copier (sans aucun secret), et le test de rapidité de la liaison. */
+function carteDiagnostic() {
+  const pre = el('pre', { class: 'diagnostic', texte: T('chargement') })
+  const resultat = el('p', { class: 'discret', role: 'status' })
+  texteDiagnostic([]).then((t) => { pre.textContent = t })
+  return el('div', { class: 'carte' }, el('p', { class: 'discret', texte: T('reglages.diagnosticAide') }), pre,
+    el('div', { class: 'rangee' }, el('button', { class: 'bouton bouton--doux', texte: T('reglages.copier'), onclick: async () => {
+      try { await navigator.clipboard.writeText(pre.textContent); resultat.textContent = T('connexion.diagnosticCopie') } catch (e) { resultat.textContent = T('reglages.copierManuel') }
+    } })), resultat)
 }
 
 /** « Connexion » (§ 19.12) : à quel PC, chiffrée ou non, la version d'EnTube, et un test de rapidité. */
@@ -1031,19 +1247,7 @@ function carteConnexion() {
   setTimeout(majSynchro, 0)
   const reconnecter = el('button', { class: 'bouton bouton--doux', texte: T('connexion.reconnecter') })
   reconnecter.addEventListener('click', () => { attente = 2000; if (capacites && capacites.modules.lecteur) ouvrirFlux(); resultat.textContent = T('connexion.reconnexionLancee') })
-  const copie = el('pre', { class: 'diagnostic', hidden: true })
-  const diagnostic = el('button', { class: 'bouton bouton--doux', texte: T('connexion.diagnostic') })
-  diagnostic.addEventListener('click', async () => {
-    const t = await texteDiagnostic(mesures)
-    try {
-      await navigator.clipboard.writeText(t)
-      resultat.textContent = T('connexion.diagnosticCopie')
-    } catch (e) {
-      // Pas de presse-papiers (page en clair) : le texte se montre, à sélectionner.
-      copie.textContent = t
-      copie.hidden = false
-    }
-  })
+  // Le diagnostic à copier a sa ligne dans Réglages (une seule place, maquette v2).
   tester.addEventListener('click', async () => {
     tester.disabled = true
     mesures.length = 0
@@ -1070,7 +1274,7 @@ function carteConnexion() {
       capacites.entube ? el('li', { class: 'dispo__ok', texte: T('connexion.version', { version: capacites.entube }) }) : null,
       el('li', { class: navigator.onLine ? 'dispo__ok' : 'dispo__non', texte: T(navigator.onLine ? 'connexion.reseau' : 'connexion.sansReseau') })),
     el('ul', { class: 'dispo__liste' }, veilleur, synchro),
-    el('div', { class: 'rangee' }, tester, reconnecter, diagnostic), resultat, copie)
+    el('div', { class: 'rangee' }, tester, reconnecter), resultat)
 }
 
 /** Le diagnostic à copier : de quoi comprendre un souci, sans aucun secret (ni jeton, ni identifiant). */
@@ -1166,20 +1370,13 @@ function carteHttps() {
     el('p', { class: 'discret', texte: T('https.installer') }))
 }
 
-/** Réglages ▸ Navigation : Classique (les onglets) ou Molette (à la manière d'un baladeur). */
-function carteNavigation() {
-  const choix = (n) => el('button', { class: 'appareil', 'aria-current': (prefs.navigation || 'classique') === n ? 'true' : null, onclick: () => { choisirNavigation(n); vueReglages() } },
-    icone(n === 'molette' ? 'molette' : 'bibliotheque'), el('span', {}, T('navigation.' + n), el('small', { texte: T('navigation.' + n + 'Detail') })), (prefs.navigation || 'classique') === n ? icone('coche') : null)
-  return el('div', { class: 'carte' }, el('b', { texte: T('navigation.titre') }), el('div', { class: 'liste-choix' }, choix('classique'), choix('molette')))
-}
-
 // ── L'application installée (§ 19.2) ──
 // Chrome (Android) propose l'installation quand la page le permet : on garde l'invitation pour un bouton.
 let invitation = null
 window.addEventListener('beforeinstallprompt', (ev) => {
   ev.preventDefault()
   invitation = ev
-  if (vueCourante === 'reglages') vueReglages()
+  if (pile.length) montrerPage()
 })
 const installee = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true
 const surIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
@@ -1198,7 +1395,7 @@ function carteInstallation() {
     return c
   }
   if (invitation) {
-    c.append(el('p', {}, el('button', { class: 'bouton bouton--plein', texte: T('installer.bouton'), onclick: async () => { invitation.prompt(); await invitation.userChoice.catch(() => null); invitation = null; vueReglages() } })))
+    c.append(el('p', {}, el('button', { class: 'bouton bouton--plein', texte: T('installer.bouton'), onclick: async () => { invitation.prompt(); await invitation.userChoice.catch(() => null); invitation = null; if (pile.length) montrerPage() } })))
   } else if (surIos()) {
     c.append(...etapesIos())
   } else {
@@ -1276,66 +1473,94 @@ function bio(b) {
   if (!b) return null
   return el('div', {}, el('p', { texte: b.texte }), el('p', { class: 'discret' }, T('bio.source', { licence: b.licence }), ' ', b.page ? el('a', { href: b.page, target: '_blank', rel: 'noopener noreferrer', texte: 'Wikipédia' }) : null))
 }
-/** Lecture et Aléatoire, comme en tête d'un album. */
-const boutonsLecture = (ids) => ((capacites.modules.lecteur || jouerIci()) && ids.length
-  ? el('div', { class: 'rangee rangee--egale' },
-    el('button', { class: 'bouton bouton--doux', onclick: () => lire(ids) }, icone('lecture'), T('album.lecture')),
-    el('button', { class: 'bouton bouton--doux', onclick: () => melanger(ids) }, icone('aleatoire'), T('album.aleatoire')))
-  : null)
+/** Une action en icône : un rond, son nom court dessous ; `long` : le nom complet (lecteur d'écran). */
+function action(icon, court, long, onclick, principale) {
+  return el('button', { class: 'action' + (principale ? ' action--plein' : ''), 'aria-label': long, onclick }, el('span', { class: 'action__rond' }, icone(icon)), el('span', { class: 'action__nom', texte: court }))
+}
 
 async function rendreAlbum(c, artiste, nom) {
-  const titres = await api('/api/v1/album?artiste=' + encodeURIComponent(artiste) + '&nom=' + encodeURIComponent(nom))
-  connaitre(titres)
+  const titres = await titresAlbum(artiste, nom)
   const ids = titres.map((x) => x.id)
   const premier = titres.find((x) => x.vignette)
   const total = titres.reduce((s, x) => s + (x.duree || 0), 0)
   const plusieursDisques = new Set(titres.map((x) => x.disque || 0)).size > 1
   remplir(c, ...[
-    el('div', { class: 'album-tete' }, vignette(premier ? premier.id : null, 'album-tete__image'),
-      el('h1', { class: 'album-tete__titre', texte: nom }),
-      el('button', { class: 'lien album-tete__artiste', onclick: () => ouvrirArtiste(artiste), texte: artiste }),
-      el('p', { class: 'discret', texte: [titres[0] && titres[0].annee, T('album.duree', { n: titres.length, duree: duree(total) })].filter(Boolean).join(' · ') })),
-    boutonsLecture(ids),
-    actionsAlbum(artiste, nom, titres),
-    el('ol', { class: 'pistes' }, titres.map((x, i) => el('li', {}, el('button', { class: 'piste', 'data-id': x.id, onclick: () => (capacites.modules.lecteur || jouerIci() ? lire(ids, x.id) : ouvrirFiche(x.id)) },
+    // La pochette porte ▶ (tout l'album) et ⤨ (au hasard) : pas de boutons « Lecture » en dessous.
+    el('div', { class: 'album-tete' },
+      el('div', { class: 'album-tete__cadre' }, vignette(premier ? premier.id : null, 'album-tete__image'),
+        ids.length && peutLire() ? boutonLireSur(() => lire(ids), true) : null, ids.length && peutLire() ? boutonMelangeSur(() => melanger(ids)) : null),
+      el('div', { class: 'album-tete__textes' },
+        el('h1', { class: 'album-tete__titre', texte: nom }),
+        el('button', { class: 'lien album-tete__artiste', onclick: () => ouvrirArtiste(artiste), texte: artiste }),
+        el('p', { class: 'discret', texte: [titres[0] && titres[0].annee, T('album.duree', { n: titres.length, duree: duree(total) })].filter(Boolean).join(' · ') }))),
+    actionsDe({ type: 'album', artiste, album: nom }, titres),
+    el('ol', { class: 'pistes' }, titres.map((x, i) => el('li', {}, appuiLong(el('button', { class: 'piste', 'data-id': x.id, onclick: () => (peutLire() ? lire(ids, x.id) : ouvrirFiche(x.id)) },
       el('span', { class: 'piste__num', texte: (plusieursDisques && x.disque ? x.disque + '-' : '') + (x.piste || i + 1) }),
       el('span', { class: 'piste__titre' }, el('b', { texte: x.titre || '—' }), x.artiste && x.artiste !== artiste ? el('small', { texte: x.artiste }) : null),
-      el('span', { class: 'piste__duree', texte: duree(x.duree) })),
-    el('button', { class: 'plus', 'aria-label': T('fiche.titre'), onclick: () => ouvrirFiche(x.id) }, '⋯'))))].filter(Boolean))
+      el('span', { class: 'piste__duree', texte: duree(x.duree) })), () => ouvrirActions({ type: 'titre', ...x, album: x.album || nom })),
+    el('button', { class: 'plus', 'aria-label': T('actions.titre'), onclick: () => ouvrirActions({ type: 'titre', ...x, album: x.album || nom }) }, icone('plus')))))].filter(Boolean))
   majEnLecture()
 }
 
-/** Une action d'album : une icône dans un rond, son nom court dessous ; `long` : le nom complet (lecteur d'écran). */
-function action(icon, court, long, onclick, principale) {
-  return el('button', { class: 'action' + (principale ? ' action--plein' : ''), 'aria-label': long, onclick }, el('span', { class: 'action__rond' }, icone(icon)), el('span', { class: 'action__nom', texte: court }))
-}
-/** Les actions d'un album, en une rangée d'icônes : Partager, Télécharger, Garder à jour. */
-function actionsAlbum(artiste, nom, titres) {
+/**
+ * Les actions d'un titre, d'un film ou d'un album — une seule liste (maquette v2) : la rangée d'icônes d'une page
+ * et la feuille d'actions (⋯, appui long) en montrent les mêmes. `titres` : ceux d'un album, s'ils sont déjà lus.
+ */
+function listeActions(cible, titres) {
+  const album = cible.type === 'album'
+  const m = capacites.modules
+  const ids = () => (album ? (titres ? Promise.resolve(titres) : titresAlbum(cible.artiste, cible.album)).then((l) => l.map((x) => x.id)) : Promise.resolve([cible.id]))
+  const fait = (texte) => { fermerFeuille(); etat(texte, true) }
+  const echec = (x) => etat(x.message, false)
   const l = []
-  if (capacites.modules.partages) l.push(action('partager', T('album.partager'), T('sharo.partager'), () => ouvrirPage((p) => rendrePartagerSharo(p, { genre: 'album', artiste, album: nom }))))
-  if (capacites.modules.streaming) {
-    l.push(action('telecharger', T('album.telecharger'), T('horsLigne.telechargerAlbum'), async (ev) => {
-      const b = ev.currentTarget
-      if (!(await demanderIci(titres.map((x) => ({ ...x, album: x.album || nom }))))) return
-      b.disabled = true
-      etat(T('horsLigne.lance'), true)
-    }))
-    l.push(boutonGarder(artiste, nom, titres))
+  if (peutLire() || surTelephone()) {
+    l.push({ ic: 'ensuite', texte: T('actions.ensuite'), faire: () => ids().then((x) => ajouterFile(x, true)).then(() => fait(T('actions.ensuiteFait')), echec) })
+    l.push({ ic: 'file', texte: T('actions.fin'), faire: () => ids().then((x) => ajouterFile(x)).then(() => fait(T('fiche.ajoute')), echec) })
   }
-  return l.length ? el('div', { class: 'actions' }, l) : null
+  if (m.streaming && album) {
+    // Garder sur le téléphone : ses titres maintenant, et ceux qui s'y ajouteront (synchronisation).
+    const oui = estGarde(cible.artiste, cible.album)
+    l.push({ ic: 'telecharger', texte: T(oui ? 'album.garde' : 'actions.garder'), long: T(oui ? 'garder.arreter' : 'garder.commencer'), presse: oui, faire: async () => {
+      if (estGarde(cible.artiste, cible.album)) await arreterGarde(cible.artiste, cible.album)
+      else {
+        const t = titres || (await titresAlbum(cible.artiste, cible.album))
+        if (await demanderIci(t.map((x) => ({ ...x, album: x.album || cible.album })))) ecrireLocal(GARDES_CLE, [...gardes(), { artiste: cible.artiste, album: cible.album }])
+      }
+      fait(T(estGarde(cible.artiste, cible.album) ? 'horsLigne.lance' : 'garder.arrete'))
+      if (pile.length) montrerPage()
+    } })
+  } else if (m.streaming && !album && cible.genre !== 'video' && !HL.liste.some((x) => x.id === cible.id)) {
+    l.push({ ic: 'telecharger', texte: T('actions.garder'), faire: async () => { if (await demanderIci([{ id: cible.id, titre: cible.titre, artiste: cible.artiste, album: cible.album, piste: cible.piste, duree: cible.duree, vignette: cible.vignette }])) fait(T('horsLigne.lance')) } })
+  }
+  if (!album && m.edition) l.push({ ic: 'coeur', texte: T('fiche.favori'), faire: () => api('/api/v1/favori/' + encodeURIComponent(cible.id), { methode: 'POST', corps: {} }).then(() => fait(T('fiche.favoriFait')), echec) })
+  // Sharo partage un album ou un artiste : pour un morceau, son album.
+  const albumDe = album ? cible.album : cible.genre !== 'video' ? cible.album : null
+  const artisteDe = album ? cible.artiste : cible.albumArtiste || cible.artiste
+  if (m.partages && albumDe && artisteDe) l.push({ ic: 'partager', texte: T(album ? 'album.partager' : 'actions.partagerAlbum'), ligne: true, faire: () => { fermerFeuille(); ouvrirPage((p) => rendrePartagerSharo(p, { genre: 'album', artiste: artisteDe, album: albumDe })) } })
+  return l
 }
-/** « Garder cet album à jour sur ce téléphone » : ses titres maintenant, les nouveaux ensuite. */
-function boutonGarder(artiste, album, titres) {
-  const b = action('synchro', '', '', null)
-  const maj = () => { const oui = estGarde(artiste, album); b.querySelector('.action__nom').textContent = T(oui ? 'album.garde' : 'album.garder'); b.setAttribute('aria-label', T(oui ? 'garder.arreter' : 'garder.commencer')); b.setAttribute('aria-pressed', String(oui)) }
-  b.addEventListener('click', async () => {
-    if (estGarde(artiste, album)) await arreterGarde(artiste, album)
-    else if (await demanderIci(titres.map((x) => ({ ...x, album: x.album || album })))) ecrireLocal(GARDES_CLE, [...gardes(), { artiste, album }])
-    maj()
-  })
-  maj()
-  return b
+/** La rangée d'icônes d'une page (album, film, morceau) : les actions de la feuille, sans les liens. */
+function actionsDe(cible, titres) {
+  const l = listeActions(cible, titres)
+  return l.length ? el('div', { class: 'actions' }, l.map((a) => { const b = action(a.ic, a.texte, a.long || a.texte, a.faire); if (a.presse !== undefined) b.setAttribute('aria-pressed', String(a.presse)); return b })) : null
 }
+/** La feuille d'actions (maquette v2), ouverte par ⋯ sur une ligne ou un appui long sur une pochette. */
+const ouvrirActions = (cible) => ouvrirFeuille('actions', cible)
+function majActions(cible) {
+  const album = cible.type === 'album'
+  const l = listeActions(cible)
+  const liens = []
+  if (!album && cible.genre !== 'video' && cible.album) liens.push({ ic: 'album', texte: T('actions.allerAlbum'), faire: () => { fermerFeuille(); ouvrirAlbum(cible.albumArtiste || cible.artiste, cible.album) } })
+  if ((album || cible.genre !== 'video') && (cible.albumArtiste || cible.artiste)) liens.push({ ic: 'personne', texte: T('actions.allerArtiste'), faire: () => { fermerFeuille(); ouvrirArtiste(album ? cible.artiste : cible.albumArtiste || cible.artiste) } })
+  if (!album) liens.push({ ic: 'info', texte: T(capacites.modules.edition ? 'actions.ficheModifier' : 'actions.fiche'), faire: () => { fermerFeuille(); ouvrirFiche(cible.id) } })
+  const image = album ? el('span', { class: 'menu-tete__image' }) : vignette(cible.vignette ? cible.id : null, 'menu-tete__image')
+  if (album) titresAlbum(cible.artiste, cible.album).then((t) => { const p = t.find((x) => x.vignette); if (p) image.replaceWith(vignette(p.id, 'menu-tete__image')) }).catch(() => null)
+  remplir(L.feuilleContenu,
+    el('div', { class: 'menu-tete' }, image, el('span', {}, el('b', { texte: album ? cible.album : cible.titre || '—' }), el('small', { texte: album ? cible.artiste : [cible.artiste, cible.album, cible.duree ? duree(cible.duree) : null].filter(Boolean).join(' · ') }))),
+    l.filter((a) => !a.ligne).length ? el('div', { class: 'menu-grille' }, l.filter((a) => !a.ligne).map((a) => { const b = action(a.ic, a.texte, a.long || a.texte, a.faire); if (a.presse !== undefined) b.setAttribute('aria-pressed', String(a.presse)); return b })) : null,
+    ...[...l.filter((a) => a.ligne), ...liens].map((a) => el('button', { class: 'menu-ligne', onclick: a.faire }, icone(a.ic), el('span', { texte: a.texte }))))
+}
+
 /** Ne plus garder un album à jour ; ses copies restent, sauf si l'on demande de les retirer. */
 async function arreterGarde(artiste, album) {
   ecrireLocal(GARDES_CLE, gardes().filter((g) => !(g.artiste === artiste && g.album === album)))
@@ -1348,59 +1573,71 @@ async function rendreArtiste(c, nom) {
   const [a, albums] = await Promise.all([api('/api/v1/artiste?nom=' + encodeURIComponent(nom)), api('/api/v1/albums?artiste=' + encodeURIComponent(nom)).catch(() => [])])
   const f = a.fiche
   const ids = a.titres.map((x) => x.id)
+  connaitre(a.titres)
   remplir(c, ...[
-    el('div', { class: 'artiste-tete' }, f && f.photo ? el('img', { class: 'artiste-tete__image', src: f.photo.image, alt: '' }) : vignette(albums[0] && albums[0].vignette, 'artiste-tete__image'),
+    el('div', { class: 'artiste-tete' },
+      el('div', { class: 'artiste-tete__cadre' }, f && f.photo ? el('img', { class: 'artiste-tete__image', src: f.photo.image, alt: '' }) : vignette(albums[0] && albums[0].vignette, 'artiste-tete__image'),
+        ids.length && peutLire() ? boutonLireSur(() => lire(ids), true) : null, ids.length && peutLire() ? boutonMelangeSur(() => melanger(ids)) : null),
       el('h1', { class: 'artiste-tete__nom', texte: (f && f.nom) || a.nom }),
       f ? el('p', { class: 'discret', texte: [f.zone, f.debut ? f.debut + (f.fin ? '–' + f.fin : '') : null, (f.genres || []).slice(0, 3).join(', ')].filter(Boolean).join(' · ') }) : null),
-    boutonsLecture(ids),
-    boutonPartager({ genre: 'artiste', artiste: a.nom })].filter(Boolean))
-  if (albums.length) c.append(el('h2', { class: 'titre-section', texte: T('artiste.albums') }), el('div', { class: 'carrousel' }, albums.map(tuileAlbum)))
-  if (a.titres.length) c.append(el('h2', { class: 'titre-section', texte: T('artiste.titres') + ' · ' + a.titres.length }), el('ul', { class: 'liste' }, a.titres.slice(0, 50).map((e) => ligne(e, a.titres))))
+    capacites.modules.partages ? el('div', { class: 'actions' }, action('partager', T('album.partager'), T('sharo.partager'), () => ouvrirPage((p) => rendrePartagerSharo(p, { genre: 'artiste', artiste: a.nom })))) : null].filter(Boolean))
+  if (albums.length) c.append(titreSection(T('artiste.albums')), el('div', { class: 'carrousel' }, albums.map(tuileAlbum)))
+  if (a.titres.length) c.append(titreSection(T('artiste.titres') + ' · ' + a.titres.length), el('ul', { class: 'liste' }, a.titres.slice(0, 50).map((e) => ligne(e, a.titres))))
   if (f) {
-    if (f.description) c.append(el('h2', { class: 'titre-section', texte: T('artiste.apropos') }), el('p', { texte: f.description }))
+    if (f.description) c.append(titreSection(T('artiste.apropos')), el('p', { texte: f.description }))
     c.append(bio(f.bio) || '')
     const noms = (l) => el('div', { class: 'puces' }, l.map((m) => el('span', { class: 'puce puce--fixe', texte: m.nom + (m.debut ? ' · ' + m.debut + (m.fin ? '–' + m.fin : '') : '') })))
-    if ((f.membres || []).length) c.append(el('h2', { class: 'titre-section', texte: T('artiste.membres') }), noms(f.membres))
-    if ((f.groupes || []).length) c.append(el('h2', { class: 'titre-section', texte: T('artiste.groupes') }), noms(f.groupes))
-    if ((f.clips || []).length) c.append(el('h2', { class: 'titre-section', texte: T('artiste.clips') }), el('ul', { class: 'credits' }, f.clips.slice(0, 12).map((x) => el('li', {}, el('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', texte: (x.annee ? x.annee + ' · ' : '') + x.titre })))))
+    if ((f.membres || []).length) c.append(titreSection(T('artiste.membres')), noms(f.membres))
+    if ((f.groupes || []).length) c.append(titreSection(T('artiste.groupes')), noms(f.groupes))
+    if ((f.clips || []).length) c.append(titreSection(T('artiste.clips')), el('ul', { class: 'credits' }, f.clips.slice(0, 12).map((x) => el('li', {}, el('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', texte: (x.annee ? x.annee + ' · ' : '') + x.titre })))))
     c.append(el('p', { class: 'discret', texte: T('fiche.source', { source: f.source || 'MusicBrainz', licence: 'CC0' }) }))
   } else c.append(el('p', { class: 'discret', texte: T('artiste.nonIdentifie') }))
   majEnLecture()
 }
 
+/**
+ * La page d'un morceau ou d'un film (maquette v2) : la grande image porte ▶ (et la reprise, pour un film commencé
+ * sur ce téléphone) ; dessous, le titre, la rangée d'actions, le résumé sur trois lignes et la distribution.
+ */
 async function rendreFiche(c, id) {
   const e = await api('/api/v1/element/' + encodeURIComponent(id))
   if (e && e.titre) connaitre([{ ...e, id }])
+  const video = e.genre === 'video'
   const info = el('p', { class: 'discret', role: 'status' })
-  const indispo = (b) => { if (!e.disponible) b.disabled = true; return b }
-  const lireB = capacites.modules.lecteur ? indispo(action('lecture', T('fiche.lireCourt'), T('fiche.lire'), () => commande({ action: 'lire', ids: [id] }).then(() => { info.textContent = T('fiche.lance') }), true)) : null
-  const file = capacites.modules.lecteur || surTelephone() ? indispo(action('file', T('fiche.fileCourt'), T('fiche.file'), () => ajouterFile([id]).then(() => { info.textContent = T('fiche.ajoute') }))) : null
-  // Écouter ou regarder ici : par le lecteur unique du téléphone (jamais un second lecteur dans la fiche) ; le PC
-  // se tait, un autre téléphone s'arrête (une seule lecture à la fois).
-  const ici = (e.lisibleIci || (e.enMorceaux && MSE)) && e.disponible ? action('telephone', T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter'), T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter'), () => { choisirSortie('telephone', true); passerIci(id, 0, 0, [{ id, titre: e.titre, artiste: e.artiste, genre: e.genre }]); ouvrirLecteur() }) : null
-  await listeHorsLigne()
-  const garder = e.lisibleIci && e.disponible && capacites.modules.streaming && !HL.liste.some((x) => x.id === id)
-    ? action('telecharger', T('album.telecharger'), T('horsLigne.telechargerAlbum'), async (ev) => { const b = ev.currentTarget; if (!(await demanderIci([{ id, titre: e.titre, artiste: e.artiste, album: e.album, piste: e.piste, duree: e.duree, vignette: e.vignette }]))) return; b.disabled = true; info.textContent = T('horsLigne.lance') })
-    : null
-  // Favori et Modifier (droit de modifier) : dans la même rangée d'icônes.
-  const favori = capacites.modules.edition ? action('coeur', T('fiche.favori'), T('fiche.favori'), () => api('/api/v1/favori/' + encodeURIComponent(id), { methode: 'POST', corps: {} }).then(() => { info.textContent = T('fiche.favoriFait') }, (x) => { info.textContent = x.message })) : null
-  const modifier = capacites.modules.edition ? action('crayon', T('fiche.modifierCourt'), T('fiche.modifier'), () => formulaireInfos(c, id, e, info)) : null
-  const artiste = e.artiste ? el('button', { class: 'lien', onclick: () => ouvrirArtiste(e.artiste), texte: e.artiste }) : null
-  // Sans valeurs nulles : replaceChildren écrirait « null » en texte.
-  remplir(c, ...[
-    el('div', { class: 'entete' }, vignette(e.vignette ? e.id : null, ''),
-      el('div', {}, el('h2', { texte: (e.oeuvre && e.oeuvre.titre) || e.titre || '—' }), el('p', { class: 'discret' }, artiste, artiste ? ' · ' : '', [e.album, (e.oeuvre && e.oeuvre.annee) || e.annee, e.duree ? duree(e.duree) : null].filter(Boolean).join(' · ')))),
-    !e.disponible ? el('p', { class: 'note', texte: T('fiche.absent') }) : null,
-    el('div', { class: 'actions actions--grille' }, [lireB, file, ici, garder, favori, modifier].filter(Boolean)), info].filter(Boolean))
-  const o = e.oeuvre
-  if (o) {
-    if (o.description) c.append(el('h3', { texte: T('fiche.presentation') }), el('p', { texte: o.description }))
-    if ((o.genres || []).length) c.append(el('p', { class: 'discret', texte: o.genres.join(' · ') }))
-    if ((o.credits || []).length) {
-      c.append(el('h3', { texte: T('fiche.equipe') }), el('ul', { class: 'credits' }, o.credits.map((x) => el('li', {}, x.personne ? el('button', { class: 'lien', onclick: () => ouvrirPersonne(x.personne), texte: x.nom }) : el('b', { texte: x.nom }), ' ', el('span', { class: 'discret', texte: x.personnage || T('role.' + x.role) })))))
-    }
-    c.append(el('p', { class: 'discret', texte: T('fiche.source', { source: o.source || '', licence: o.licence || '' }) }))
+  const r = lireLocal(REPRISE_CLE, null)
+  const reprise = r && r.id === id && aReprendre(r) ? r : null
+  const lirePeut = e.disponible && (capacites.modules.lecteur || (jouerIci() && (e.lisibleIci || (e.enMorceaux && MSE))))
+  const lireLa = () => {
+    if (jouerIci()) {
+      passerIci(id, reprise ? reprise.position : 0, 0, [{ id, titre: e.titre, artiste: e.artiste, genre: e.genre }])
+      if (video) ouvrirLecteur()
+    } else commande({ action: 'lire', ids: [id], position: reprise ? reprise.position : null }).then(() => { info.textContent = T('fiche.lance') })
   }
+  const o = e.oeuvre
+  const artiste = e.artiste && !video ? el('button', { class: 'lien', onclick: () => ouvrirArtiste(e.artiste), texte: e.artiste }) : null
+  await listeHorsLigne()
+  const cible = { type: 'titre', ...e, id }
+  const actions = listeActions(cible)
+  // Un film lisible sur le téléphone peut aussi s'y garder (le menu d'une ligne ne le sait pas d'avance).
+  if (video && capacites.modules.streaming && e.lisibleIci && e.disponible && !HL.liste.some((x) => x.id === id)) actions.splice(2, 0, { ic: 'telecharger', texte: T('actions.garder'), faire: async () => { if (await demanderIci([{ id, titre: e.titre, artiste: e.artiste, album: e.album, duree: e.duree, vignette: e.vignette, genre: 'video' }])) info.textContent = T('horsLigne.lance') } })
+  if (capacites.modules.edition) actions.push({ ic: 'crayon', texte: T('fiche.modifierCourt'), faire: () => formulaireInfos(c, id, e, info) })
+  const credits = (o && o.credits) || []
+  remplir(c, ...[
+    el('div', { class: 'fiche-tete' + (video ? ' fiche-tete--video' : '') },
+      vignette(e.vignette ? e.id : null, 'fiche-tete__image'),
+      lirePeut ? boutonLireSur(lireLa, true) : null,
+      reprise ? el('span', { class: 'fiche-tete__reprise' }, duree(reprise.position), reprise.duree ? el('i', {}, el('i', { style: 'width:' + Math.round((reprise.position / reprise.duree) * 100) + '%' })) : null) : null),
+    el('div', { class: 'fiche-titre' }, el('h1', { texte: (o && o.titre) || e.titre || '—' }),
+      el('p', { class: 'discret' }, artiste, artiste ? ' · ' : '', [video ? null : e.album, (o && o.annee) || e.annee, e.duree ? duree(e.duree) : null, o && (o.genres || []).length ? o.genres.slice(0, 2).join(', ') : null].filter(Boolean).join(' · '))),
+    !e.disponible ? el('p', { class: 'note', texte: T('fiche.absent') }) : null,
+    actions.length ? el('div', { class: 'actions' }, actions.map((a) => { const b = action(a.ic, a.texte, a.long || a.texte, a.faire); if (a.presse !== undefined) b.setAttribute('aria-pressed', String(a.presse)); return b })) : null,
+    info,
+    o && o.description ? el('p', { class: 'resume', texte: o.description, onclick: (ev) => ev.currentTarget.classList.toggle('ouvert') }) : null,
+    credits.length ? titreSection(T(video ? 'fiche.distribution' : 'fiche.equipe')) : null,
+    credits.length ? el('div', { class: 'visages' }, credits.map((x) => el(x.personne ? 'button' : 'span', { class: 'visage', onclick: x.personne ? () => ouvrirPersonne(x.personne) : null },
+      el('span', { class: 'visage__rond', texte: (x.nom || '?').split(/\s+/).map((m) => m[0]).slice(0, 2).join('').toUpperCase() }),
+      el('b', { texte: x.nom || '—' }), el('small', { texte: x.personnage || T('role.' + x.role) })))) : null,
+    o ? el('p', { class: 'discret', texte: T('fiche.source', { source: o.source || '', licence: o.licence || '' }) }) : null].filter(Boolean))
 }
 
 /** Modifier les infos : envoyé au PC, appliqué seulement si l'utilisateur confirme là-bas. */
@@ -1449,7 +1686,7 @@ async function rendrePersonne(c, q) {
 // du lecteur pilotent alors le téléphone, la file reste celle du PC. Sur iPhone, AirPlay passe par le
 // sélecteur du système (`webkitShowPlaybackTargetPicker`, un geste de l'utilisateur) ; sur Android, par
 // la lecture à distance du navigateur (`media.remote`). Rien n'est inventé : sans ces moyens, pas de bouton.
-const ici = { media: null, id: null, titre: '', artiste: '', rang: -1, file: [], airplayDispo: false, airplay: false, distanteDispo: false, info: '', pistes: null, audio: 0, soustitre: null }
+const ici = { media: null, id: null, titre: '', artiste: '', rang: -1, file: [], airplayDispo: false, airplay: false, distanteDispo: false, info: '', pistes: null, audio: 0, soustitre: null, minuteur: null }
 // iOS ne laisse pas une page régler le volume : il se règle par les boutons du téléphone.
 const volumeFixe = (() => { try { const a = document.createElement('audio'); a.volume = 0.5; return a.volume !== 0.5 } catch (e) { return true } })()
 const surTelephone = () => !!ici.media
@@ -1570,7 +1807,12 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
     ecoute('pause', () => garderReprise(true), o)
     // Une écoute faite ici rejoint les « Écoutés récemment » du PC (tous les téléphones les voient).
     ecoute('playing', () => api('/api/v1/recents', { methode: 'POST', corps: { id } }).catch(() => null), une)
-    ecoute('ended', () => { if (ici.rang + 1 >= ici.file.length) { ecrireLocal(REPRISE_CLE, null); signalerIci('fini', id) } sauterIci(1) }, o)
+    ecoute('ended', () => {
+      // Le minuteur « à la fin du morceau » : la lecture s'arrête là, sans passer au suivant.
+      if (ici.minuteur && ici.minuteur.finMorceau) { ici.minuteur = null; etat(T('minuteur.echu'), true); majLecteur(); return }
+      if (ici.rang + 1 >= ici.file.length) { ecrireLocal(REPRISE_CLE, null); signalerIci('fini', id) }
+      sauterIci(1)
+    }, o)
     // Le PC sait toujours qui joue : ce téléphone prend la main en jouant, la garde en pause.
     ecoute('playing', () => signalerIci('joue', id), o)
     ecoute('pause', () => { if (ici.media === media) signalerIci('pause', id) }, o)
@@ -1692,12 +1934,15 @@ function quitterIci(versPc, sansSignal) {
   // La main revient au PC (le téléphone ne joue plus) ; rendu au PC, il reprend aussitôt. Arrêté parce que la
   // main est déjà ailleurs : rien à signaler.
   if (!sansSignal) signalerIci('fini', ici.id)
-  if (versPc) commande({ action: 'lire', ids: [ici.id], position })
+  // Le PC reprend toute la file du téléphone, à ce morceau et à cette position (pas le seul morceau : la suite et
+  // ce qui a été joué restent dans la file).
+  if (versPc) commande({ action: 'lire', ids: ici.file.length ? ici.file.slice(0, 500).map((x) => x.id) : [ici.id], depuis: ici.id, position })
   ici.media.pause()
   ici.media.removeAttribute('src')
   ici.media.load()
   if (ici.abandon) { ici.abandon.abort(); ici.abandon = null }
-  Object.assign(ici, { media: null, id: null, airplay: false, airplayDispo: false, distanteDispo: false, info: '' })
+  clearTimeout(ici.minuteurFin)
+  Object.assign(ici, { media: null, id: null, airplay: false, airplayDispo: false, distanteDispo: false, info: '', minuteur: null })
   L.iciLecteur.replaceChildren()
   majLecteur()
 }
@@ -1742,35 +1987,16 @@ function arreterPartout(cible) {
   etat(T(cible === 'tout' ? 'encours.toutArrete' : 'encours.arrete'), true)
   setTimeout(majEnCours, 600)
 }
-/** L'encart « En cours » de l'accueil (et de la molette) : redessiné à chaque changement d'état. */
-function carteEnCours() {
-  const c = el('div', { class: 'carte en-cours', id: 'enCours', hidden: true })
-  setTimeout(majEnCours, 0)
-  return c
-}
+/**
+ * Ce qui joue a changé : la feuille Appareils (« Ce qui joue », maquette v2) et le menu « En cours » de la molette
+ * se redessinent, seulement si ce qu'ils montrent change (un toucher sur ■ n'est pas perdu en route).
+ */
 let enCoursSignature = ''
 function majEnCours() {
-  const l = activitesLecture()
-  // Redessiné seulement quand ce qui joue change (un toucher sur ⏹ n'est pas perdu en route).
-  const sig = JSON.stringify(l.map((a) => [a.ou, a.titre, a.detail, a.idTitre]))
-  const c = $('#enCours')
-  if (sig === enCoursSignature && (!c || c.dataset.sig === sig)) return
+  const sig = JSON.stringify(activitesLecture().map((a) => [a.ou, a.titre, a.detail, a.idTitre]))
+  if (sig === enCoursSignature) return
   enCoursSignature = sig
-  if (c) {
-    c.dataset.sig = sig
-    c.hidden = !l.length
-    if (l.length) {
-      c.replaceChildren(
-        el('div', { class: 'en-cours__tete' }, el('b', { texte: T('encours.titre') }),
-          el('button', { class: 'bouton bouton--alerte en-cours__tout', onclick: () => arreterPartout('tout') }, icone('stop'), T('encours.toutArreter'))),
-        el('ul', { class: 'en-cours__liste' }, l.map((a) => {
-          const titre = el('small', { texte: a.titre || '' })
-          if (!a.titre && a.idTitre) infosDe(a.idTitre).then((e) => { if (e) titre.textContent = e.titre || '' })
-          return el('li', {}, icone(a.icone), el('span', {}, el('b', { texte: a.ou + (a.detail ? ' · ' + a.detail : '') }), titre),
-            el('button', { class: 'en-cours__stop', 'aria-label': T('encours.arreter') + ' : ' + a.ou, onclick: a.arreter }, icone('stop')))
-        })))
-    }
-  }
+  if (feuilleType === 'appareils') majAppareils()
   if (typeof molMaj === 'function' && MOL.el && !MOL.el.hidden && molNoeud() && molNoeud().type === 'encours') molDessiner()
 }
 
@@ -1806,30 +2032,61 @@ function majSortie() {
   majLecteur()
 }
 
-// ── Le lecteur : mini-lecteur et lecteur plein écran, bâtis une fois, mis à jour sur place ──
+// ── Le lecteur (maquette v2 du 1er déc.) : mini-lecteur et lecteur plein écran, bâtis une fois, mis à jour sur place ──
+// Le mini-lecteur se tient au-dessus des onglets : ce qui joue, et OÙ (le bouton Appareils, seule place pour le
+// choisir). Le lecteur tient en un écran : en haut « Joue sur » ; au milieu la scène (pochette, film, file
+// d'attente, paroles ou infos) ; en bas les commandes et quatre outils en icônes.
 const L = {}
 let tenu = null // le curseur que le doigt tient : 'position' ou 'volume'
 let dernierVolume = 0
 let minuterieVolume = null
-let fileOuverte = false
+/** Ce que montre la scène du lecteur : 'pochette' (ou le film), 'file', 'paroles', 'infos'. */
+L.vue = 'pochette'
+/** Un grand écran (tablette) : le lecteur reste ouvert à droite, à la place du mini-lecteur. */
+const grandEcran = window.matchMedia('(min-width: 900px) and (min-height: 560px)')
 
 function construireLecteur() {
-  // Le mini-lecteur, posé au-dessus des onglets.
+  // Le mini-lecteur : glisser à gauche ou à droite passe au morceau suivant ou précédent.
   L.miniImage = vignette(null, 'mini__image')
   L.miniTitre = el('b')
-  L.miniArtiste = el('small')
+  L.miniOu = el('span', { class: 'mini__ou' })
   L.miniBarre = el('span', { class: 'mini__avance' })
+  L.miniAppareils = el('button', { class: 'mini__bouton', 'aria-label': T('ici.ecouterSur'), onclick: (ev) => { ev.stopPropagation(); ouvrirFeuille('appareils') } }, icone('appareil'))
   L.miniLire = el('button', { class: 'mini__bouton', 'aria-label': T('lecture.pause'), onclick: (ev) => { ev.stopPropagation(); basculer() } })
   L.miniSuivant = el('button', { class: 'mini__bouton', 'aria-label': T('lecture.suivant'), onclick: (ev) => { ev.stopPropagation(); suivant() } }, icone('suivant'))
-  $('#mini').replaceChildren(
-    el('button', { class: 'mini__ouvrir', onclick: ouvrirLecteur, 'aria-label': T('nav.lecture') }, L.miniImage, el('span', { class: 'mini__textes' }, L.miniTitre, L.miniArtiste)),
-    L.miniLire, L.miniSuivant, L.miniBarre)
+  L.miniOuvrir = el('button', { class: 'mini__ouvrir', onclick: () => (L.rien ? ouvrirFeuille('appareils') : ouvrirLecteur()), 'aria-label': T('nav.lecture') }, L.miniImage, el('span', { class: 'mini__textes' }, L.miniTitre, L.miniOu))
+  remplir($('#mini'), L.miniOuvrir, L.miniAppareils, L.miniLire, L.miniSuivant, L.miniBarre)
+  let x0 = null
+  $('#mini').addEventListener('touchstart', (ev) => { x0 = ev.touches[0].clientX }, { passive: true })
+  $('#mini').addEventListener('touchend', (ev) => {
+    if (x0 === null || L.rien) return
+    const dx = ev.changedTouches[0].clientX - x0
+    x0 = null
+    if (Math.abs(dx) > 60) dx < 0 ? suivant() : precedent()
+  }, { passive: true })
 
-  // Le lecteur plein écran.
+  // La barre du haut : fermer, « Joue sur » (ouvre Appareils), ⋯ (les actions du titre en cours).
+  L.joueIcone = el('span', { class: 'joue-sur__icone' })
+  L.joueTexte = el('span', { class: 'joue-sur__texte' })
+  L.joue = el('button', { class: 'joue-sur', onclick: () => ouvrirFeuille('appareils') }, L.joueIcone, L.joueTexte)
+  L.fermer = el('button', { class: 'lecteur__rond', 'aria-label': T('lecture.fermer'), onclick: () => fermerLecteur() }, icone('bas'))
+  L.plus = el('button', { class: 'lecteur__rond', 'aria-label': T('actions.titre'), onclick: actionsEnCours }, icone('plus'))
+
+  // La scène : la pochette, ou le film à sa place ; la file, les paroles ou les infos s'y posent aussi.
   L.image = vignette(null, 'lecteur__image')
+  L.iciLecteur = el('div', { class: 'lecteur__video-media', hidden: true })
+  L.pleinEcran = el('button', { class: 'lecteur__plein', 'aria-label': T('lecture.pleinEcran'), onclick: (ev) => { ev.stopPropagation(); pleinEcran() } }, icone('plein'))
+  L.video = el('div', { class: 'lecteur__video', hidden: true }, L.iciLecteur, L.pleinEcran, el('span', { class: 'lecteur__saut lecteur__saut--g', texte: '−10' }), el('span', { class: 'lecteur__saut lecteur__saut--d', texte: '+10' }))
+  brancherGestesVideo(L.video)
+  L.vueFile = el('div', { class: 'scene-liste', hidden: true })
+  L.vueParoles = el('div', { class: 'scene-liste paroles', hidden: true, 'aria-live': 'off' })
+  // Le doigt qui fait défiler les paroles : la ligne en cours n'est plus suivie pendant 4 s.
+  L.vueParoles.addEventListener('touchmove', () => { parolesTouchees = Date.now() }, { passive: true })
+  L.vueInfos = el('div', { class: 'scene-liste', hidden: true })
+  L.scene = el('div', { class: 'lecteur__scene' }, L.image, L.video, L.vueFile, L.vueParoles, L.vueInfos)
+
   L.titre = el('h2', { class: 'lecteur__titre' })
-  L.artiste = el('button', { class: 'lecteur__artiste', onclick: () => { const v = etatAffiche(); if (v && v.artiste) ouvrirArtiste(v.artiste) } })
-  L.infosFilm = el('div', { hidden: true })
+  L.artiste = el('button', { class: 'lecteur__artiste', onclick: () => { const v = etatAffiche(); if (v && v.artiste && v.genre !== 'video') ouvrirArtiste(v.artiste) } })
   L.position = el('input', { type: 'range', min: '0', max: '1', value: '0', class: 'curseur', 'aria-label': T('lecture.position') })
   L.position.addEventListener('pointerdown', () => { tenu = 'position' })
   L.position.addEventListener('input', () => { L.ecoule.textContent = duree(Number(L.position.value)) })
@@ -1843,9 +2100,11 @@ function construireLecteur() {
   L.lire = el('button', { class: 'commande commande--grande', 'aria-label': T('lecture.pause'), onclick: basculer })
   L.aleatoire = el('button', { class: 'commande commande--petite', 'aria-label': T('lecture.aleatoire'), onclick: () => commande({ action: 'aleatoire' }) }, icone('aleatoire'))
   L.repetition = el('button', { class: 'commande commande--petite', 'aria-label': T('lecture.repetition'), onclick: () => commande({ action: 'repetition' }) }, icone('repetition'))
+  // Un film : reculer ou avancer de 10 s à la place d'aléatoire et répétition.
+  L.recul = el('button', { class: 'commande commande--petite', hidden: true, 'aria-label': T('lecture.reculer'), onclick: () => sauterDe(-10) }, icone('recul'))
+  L.avance = el('button', { class: 'commande commande--petite', hidden: true, 'aria-label': T('lecture.avancer'), onclick: () => sauterDe(10) }, icone('avance'))
   L.volume = el('input', { type: 'range', min: '0', max: '100', value: '50', class: 'curseur', 'aria-label': T('lecture.volume') })
   L.volume.addEventListener('pointerdown', () => { tenu = 'volume' })
-  // Le geste qui autorise le son Web Audio sur iPhone : le doigt levé, ou la valeur posée.
   for (const ev of ['touchend', 'pointerup', 'change']) L.volume.addEventListener(ev, () => { if (ici.media) { ici.volume = Number(L.volume.value); preparerGain() } })
   // Pendant qu'on glisse : au plus quatre envois par seconde ; au lâcher, la valeur finale.
   L.volume.addEventListener('input', () => {
@@ -1853,57 +2112,78 @@ function construireLecteur() {
     minuterieVolume = setTimeout(() => { minuterieVolume = null; envoyerVolume() }, 250)
   })
   L.volume.addEventListener('change', () => { clearTimeout(minuterieVolume); minuterieVolume = null; envoyerVolume(); setTimeout(() => { if (tenu === 'volume') tenu = null }, 1500) })
-  L.fileBouton = el('button', { class: 'lecteur__outil', 'aria-pressed': 'false', onclick: () => { fileOuverte = !fileOuverte; majFile(true) } }, icone('file'), el('span', { texte: T('lecture.file') }))
-  // Le bandeau « Joue sur » (maquette du 30 nov.) : où ça joue, et qui fait le travail ; un toucher ouvre
-  // « Écouter sur ».
-  L.joueIcone = el('span', { class: 'lecteur__joue-icone' })
-  L.joueTitre = el('b')
-  L.joueDetail = el('small')
-  L.joue = el('button', { class: 'lecteur__joue', onclick: () => ouvrirFeuille('appareils') }, L.joueIcone, el('span', { class: 'lecteur__joue-textes' }, L.joueTitre, L.joueDetail), icone('droite'))
-  // Un film sur ce téléphone : à la place de la jaquette, plein écran d'un toucher.
-  L.iciLecteur = el('div', { class: 'lecteur__video-media', hidden: true })
-  L.pleinEcran = el('button', { class: 'lecteur__plein', 'aria-label': T('lecture.pleinEcran'), onclick: pleinEcran }, icone('plein'))
-  L.video = el('div', { class: 'lecteur__video', hidden: true }, L.iciLecteur, L.pleinEcran)
-  // Sous-titres et langue, sous l'image.
-  L.stBouton = el('button', { class: 'lecteur__piste', onclick: () => ouvrirFeuille('pistes') }, icone('soustitres'), el('span', { texte: T('ici.soustitresTitre') }), el('small'))
-  L.langueBouton = el('button', { class: 'lecteur__piste', onclick: () => ouvrirFeuille('pistes') }, icone('langue'), el('span', { texte: T('ici.langue') }), el('small'))
-  L.pistes = el('div', { class: 'lecteur__pistes', hidden: true }, L.stBouton, L.langueBouton)
-  // Un film : reculer ou avancer de 10 s à la place d'aléatoire et répétition.
-  L.recul = el('button', { class: 'commande', hidden: true, 'aria-label': T('lecture.reculer'), onclick: () => sauterDe(-10) }, icone('recul'))
-  L.avance = el('button', { class: 'commande', hidden: true, 'aria-label': T('lecture.avancer'), onclick: () => sauterDe(10) }, icone('avance'))
-  L.volumeNote = el('p', { class: 'discret', hidden: true, texte: T('ici.volumeTelephone') })
-  L.iciInfo = el('p', { class: 'discret', role: 'status' })
-  L.file = el('ol', { class: 'file', hidden: true })
-  // Les feuilles (« Écouter sur », « Sous-titres et langue ») : posées sur le lecteur assombri.
+  L.volumeLigne = el('div', { class: 'volume' }, icone('volumeBas'), L.volume, icone('volumeHaut'))
+  L.volumeNote = el('p', { class: 'discret volume__note', hidden: true, texte: T('ici.volumeTelephone') })
+  L.iciInfo = el('p', { class: 'discret lecteur__info', role: 'status' })
+  L.outils = el('div', { class: 'lecteur__outils' })
+  L.infosFilm = L.vueInfos
+
+  // Les feuilles (Appareils, actions, sous-titres, langue, minuteur) : une seule, posée sur la page assombrie.
   L.feuilleContenu = el('div', { class: 'feuille__contenu' })
   L.voile = el('div', { class: 'voile', hidden: true, onclick: () => fermerFeuille() })
   L.feuille = el('div', { class: 'feuille', hidden: true, role: 'dialog', 'aria-modal': 'true' }, el('button', { class: 'feuille__poignee', 'aria-label': T('lecture.fermer'), onclick: () => fermerFeuille() }), L.feuilleContenu)
-  $('#lecteur').replaceChildren(
-    el('button', { class: 'lecteur__fermer', 'aria-label': T('lecture.fermer'), onclick: () => fermerLecteur() }, icone('bas')),
-    L.joue,
-    el('div', { class: 'lecteur__haut' }, L.image, L.video),
+  document.body.append(L.voile, L.feuille)
+  let y0 = null
+  L.feuille.addEventListener('touchstart', (ev) => { y0 = L.feuille.scrollTop <= 0 ? ev.touches[0].clientY : null }, { passive: true })
+  L.feuille.addEventListener('touchend', (ev) => { if (y0 !== null && ev.changedTouches[0].clientY - y0 > 90) fermerFeuille(); y0 = null }, { passive: true })
+
+  remplir($('#lecteur'),
+    el('div', { class: 'lecteur__barre' }, L.fermer, L.joue, L.plus),
+    L.scene,
     el('div', { class: 'lecteur__bas' },
-      L.pistes,
-      L.titre, L.artiste,
+      el('div', { class: 'lecteur__titres' }, L.titre, L.artiste),
       L.position, el('div', { class: 'temps' }, L.ecoule, L.reste),
-      el('div', { class: 'commandes' }, L.aleatoire,
+      el('div', { class: 'commandes' }, L.aleatoire, L.recul,
         el('button', { class: 'commande', 'aria-label': T('lecture.precedent'), onclick: precedent }, icone('precedent')),
-        L.recul, L.lire, L.avance,
+        L.lire,
         el('button', { class: 'commande', 'aria-label': T('lecture.suivant'), onclick: suivant }, icone('suivant')),
-        L.repetition),
-      L.volumeLigne = el('div', { class: 'volume' }, icone('volumeBas'), L.volume, icone('volumeHaut')),
-      L.volumeNote,
-      // « Écouter sur » s'ouvre par le bandeau du haut, et par lui seul (retour du 1er déc. : « pourquoi une
-      // double fonction ? »).
-      el('div', { class: 'lecteur__outils' }, L.fileBouton,
-        el('button', { class: 'lecteur__outil', onclick: () => arreterPartout('tout') }, icone('stop'), el('span', { texte: T('encours.toutArreter') }))),
-      // Les infos d'un film, tout en bas (retour du 1er déc. : la page plus simple, les infos en bas).
-      L.file, L.iciInfo, L.infosFilm),
-    L.voile, L.feuille)
-  // Glisser vers le bas pour fermer, comme une feuille.
+        L.avance, L.repetition),
+      L.volumeLigne, L.volumeNote, L.iciInfo, L.outils))
+  // Glisser vers le bas (hors de la scène, qui défile) pour fermer, comme une feuille.
   let depart = null
-  $('#lecteur').addEventListener('touchstart', (ev) => { depart = $('#lecteur').scrollTop <= 0 && !ev.target.closest('input') ? ev.touches[0].clientY : null }, { passive: true })
+  $('#lecteur').addEventListener('touchstart', (ev) => { depart = !ev.target.closest('input, .scene-liste') ? ev.touches[0].clientY : null }, { passive: true })
   $('#lecteur').addEventListener('touchend', (ev) => { if (depart !== null && ev.changedTouches[0].clientY - depart > 120) fermerLecteur(); depart = null }, { passive: true })
+  grandEcran.addEventListener('change', () => majLecteur())
+}
+
+/**
+ * Le film sur ce téléphone : deux touchers rapprochés à gauche ou à droite de l'image reculent ou avancent de 10 s ;
+ * un seul toucher (téléphone tourné, plein écran de la page) montre les commandes trois secondes.
+ */
+function brancherGestesVideo(zone) {
+  let dernier = 0
+  let minuterie = null
+  zone.addEventListener('click', (ev) => {
+    if (ev.target.closest('button')) return
+    const t = performance.now()
+    const r = zone.getBoundingClientRect()
+    const gauche = ev.clientX - r.left < r.width / 2
+    if (t - dernier < 320) {
+      clearTimeout(minuterie)
+      dernier = 0
+      sauterDe(gauche ? -10 : 10)
+      const s = zone.querySelector(gauche ? '.lecteur__saut--g' : '.lecteur__saut--d')
+      s.classList.remove('vu')
+      void s.offsetWidth
+      s.classList.add('vu')
+      return
+    }
+    dernier = t
+    minuterie = setTimeout(() => {
+      const l = $('#lecteur')
+      l.classList.add('commandes-vues')
+      clearTimeout(l._cache)
+      l._cache = setTimeout(() => l.classList.remove('commandes-vues'), 3000)
+    }, 330)
+  })
+}
+
+/** ⋯ du lecteur : la feuille d'actions du titre en cours (lue à sa fiche, pour l'album et l'artiste). */
+async function actionsEnCours() {
+  const v = etatAffiche()
+  if (!v || !v.id) return
+  const e = await infosDe(v.id)
+  ouvrirActions({ type: 'titre', id: v.id, titre: v.titre, artiste: v.artiste, genre: v.genre || (e && e.genre), ...(e || {}) })
 }
 function envoyerVolume() {
   const v = Number(L.volume.value)
@@ -1971,55 +2251,127 @@ function pleinEcran() {
     else if (L.video.requestFullscreen) L.video.requestFullscreen().catch(() => null)
   } catch (e) { /* pas de plein écran ici */ }
 }
-/** La feuille ouverte sur le lecteur : « appareils » (Écouter sur), « pistes » (Sous-titres et langue), ou aucune. */
+/** La feuille ouverte : 'appareils', 'actions', 'soustitres', 'langue', 'minuteur', ou aucune. */
 let feuilleType = null
-function ouvrirFeuille(type) {
+let feuilleCible = null
+function ouvrirFeuille(type, cible) {
+  if (!L.feuille) return
   feuilleType = type
+  feuilleCible = cible || null
   ici.relaisAide = null
   appareilsSignature = ''
   if (type === 'appareils') majAppareils()
-  else majPistes()
+  else if (type === 'actions') majActions(cible)
+  else if (type === 'minuteur') majMinuteur()
+  else majPistes(type)
   if (L.feuille.hidden) history.pushState({ entube: 'feuille' }, '')
   L.voile.hidden = L.feuille.hidden = false
+  L.feuille.scrollTop = 0
 }
 function fermerFeuille(depuisHistorique) {
-  if (L.feuille.hidden) return
+  if (!L.feuille || L.feuille.hidden) return
   if (!depuisHistorique && history.state && history.state.entube === 'feuille') return history.back()
   L.voile.hidden = L.feuille.hidden = true
   feuilleType = null
+  feuilleCible = null
 }
 const canaux = (n) => (n >= 6 ? '5.1' : n === 2 ? T('ici.stereo') : n === 1 ? T('ici.mono') : '')
-/** La feuille « Sous-titres et langue » : toutes les pistes du film, celles en image signalées (PC seulement). */
-function majPistes() {
+const choixFeuille = (texte, detail, actif, faire, off) => el('button', { class: 'appareil', 'aria-current': actif ? 'true' : null, disabled: !!off, onclick: faire }, el('span', {}, texte, detail ? el('small', { texte: detail }) : null), actif ? icone('coche') : null)
+/** Sous-titres (`soustitres`) ou langue du son (`langue`) du film : chaque piste, celles en image signalées. */
+function majPistes(type) {
   const p = ici.pistes || {}
-  const st = p.soustitres || []
-  const audio = p.audio || []
-  const choix = (texte, detail, actif, action, off) => el('button', { class: 'appareil', 'aria-current': actif ? 'true' : null, disabled: !!off, onclick: action }, el('span', {}, texte, detail ? el('small', { texte: detail }) : null), actif ? icone('coche') : null)
-  L.feuilleContenu.replaceChildren(...[
-    el('h3', { class: 'feuille__titre', texte: T('ici.pistesTitre') }),
-    el('p', { class: 'groupe', texte: T('ici.soustitresTitre') }),
-    el('div', { class: 'liste-choix' }, choix(T('ici.aucun'), null, ici.soustitre === null, () => { choisirSousTitres(null); fermerFeuille() }),
-      ...st.map((s) => choix(libellePiste(s), T(s.image ? 'ici.stImage' : s.interne ? 'ici.stIntegres' : 'ici.stFichier'), ici.soustitre === s.cle, () => { choisirSousTitres(s.cle); fermerFeuille() }, s.image))),
-    audio.length > 1 ? el('p', { class: 'groupe', texte: T('ici.langueSon') }) : null,
-    audio.length > 1 ? el('div', { class: 'liste-choix' }, ...audio.map((a) => choix(libellePiste(a), [canaux(a.canaux), a.defaut ? T('ici.parDefaut') : ''].filter(Boolean).join(' · '), ici.audio === a.rang, () => { fermerFeuille(); choisirLangue(a.rang) }))) : null,
-  ].filter(Boolean))
+  if (type === 'soustitres') {
+    remplir(L.feuilleContenu, el('h3', { class: 'feuille__titre', texte: T('ici.soustitresTitre') }),
+      el('div', { class: 'liste-choix' }, choixFeuille(T('ici.aucun'), null, ici.soustitre === null, () => { choisirSousTitres(null); fermerFeuille() }),
+        ...(p.soustitres || []).map((s) => choixFeuille(libellePiste(s), T(s.image ? 'ici.stImage' : s.interne ? 'ici.stIntegres' : 'ici.stFichier'), ici.soustitre === s.cle, () => { choisirSousTitres(s.cle); fermerFeuille() }, s.image))))
+  } else {
+    remplir(L.feuilleContenu, el('h3', { class: 'feuille__titre', texte: T('ici.langueSon') }),
+      el('div', { class: 'liste-choix' }, ...(p.audio || []).map((a) => choixFeuille(libellePiste(a), [canaux(a.canaux), a.defaut ? T('ici.parDefaut') : ''].filter(Boolean).join(' · '), ici.audio === a.rang, () => { fermerFeuille(); choisirLangue(a.rang) }))))
+  }
 }
+
+// ── Le minuteur d'arrêt (maquette v2) : celui du PC quand il joue, celui de ce téléphone sinon ──
+const minuteurActif = () => (surTelephone() ? ici.minuteur : lecteur && lecteur.minuteur) || null
+function reglerMinuteur(x) {
+  if (surTelephone()) {
+    clearTimeout(ici.minuteurFin)
+    ici.minuteur = x === 'morceau' ? { finMorceau: true } : x ? { fin: Date.now() + x * 60000 } : null
+    if (ici.minuteur && ici.minuteur.fin) ici.minuteurFin = setTimeout(() => { ici.minuteur = null; if (ici.media) ici.media.pause(); etat(T('minuteur.echu'), true); majLecteur() }, x * 60000)
+    majLecteur()
+  } else commande({ action: 'minuteur', minutes: typeof x === 'number' ? x : 0, finMorceau: x === 'morceau' })
+  etat(x ? T('minuteur.regle', { quand: x === 'morceau' ? T('minuteur.finMorceau') : T('minuteur.dans', { n: x }) }) : T('minuteur.arrete'), true)
+}
+/** « 12 min », « Fin du morceau », ou rien : ce qu'il reste au minuteur. */
+function texteMinuteur() {
+  const m = minuteurActif()
+  if (!m) return ''
+  if (m.finMorceau) return T('minuteur.finCourt')
+  return T('minuteur.reste', { n: Math.max(1, Math.ceil((m.fin - Date.now()) / 60000)) })
+}
+function majMinuteur() {
+  const m = minuteurActif()
+  remplir(L.feuilleContenu, el('h3', { class: 'feuille__titre', texte: T('minuteur.titre') }),
+    m ? el('p', { class: 'discret', texte: T('minuteur.actif', { quand: texteMinuteur() }) }) : null,
+    el('div', { class: 'liste-choix' },
+      choixFeuille(T('minuteur.finMorceau'), null, !!(m && m.finMorceau), () => { reglerMinuteur('morceau'); fermerFeuille() }),
+      ...[15, 30, 45, 60, 90].map((n) => choixFeuille(T('minuteur.dans', { n }), null, false, () => { reglerMinuteur(n); fermerFeuille() }))),
+    m ? el('button', { class: 'bouton bouton--alerte', onclick: () => { reglerMinuteur(null); fermerFeuille() }, texte: T('minuteur.desactiver') }) : null)
+}
+
 const precedent = () => (ici.media ? sauterIci(-1) : commande({ action: 'precedent' }))
 function ouvrirLecteur() {
   const l = $('#lecteur')
   l.setAttribute('aria-label', T('nav.lecture'))
+  if (grandEcran.matches) return majLecteur()
   if (l.hidden) history.pushState({ entube: 'lecteur' }, '')
   l.hidden = false
+  document.body.classList.add('lecteur-ouvert')
   requestAnimationFrame(() => l.classList.add('ouvert'))
   majLecteur()
 }
 function fermerLecteur(depuisHistorique) {
   const l = $('#lecteur')
-  if (l.hidden) return
-  // Fermé à la main : l'entrée d'historique du lecteur s'en va aussi (le Retour suivant ira plus loin).
+  // Sur un grand écran, le lecteur est une colonne : il ne se ferme pas.
+  if (l.hidden || (grandEcran.matches && !L.rien)) return
   if (!depuisHistorique && history.state && history.state.entube === 'lecteur') return history.back()
   l.classList.remove('ouvert')
-  setTimeout(() => { l.hidden = true }, 280)
+  document.body.classList.remove('lecteur-ouvert')
+  setTimeout(() => { if (!l.classList.contains('ouvert') && !document.body.classList.contains('colonne')) l.hidden = true }, 280)
+}
+
+/** La scène du lecteur : la pochette (ou le film), la file, les paroles, les infos ; le même outil la referme. */
+function montrerVue(v) {
+  L.vue = L.vue === v ? 'pochette' : v
+  majLecteur()
+}
+/** Les quatre outils du bas, selon ce qui joue : une musique, un film sur ce téléphone, un film sur le PC. */
+function outilsDe(v) {
+  const tel = surTelephone()
+  const video = v.genre === 'video' || enVideo()
+  const pis = tel && video ? ici.pistes : null
+  const l = []
+  const outil = (cle, ic, texte, faire, on) => ({ cle, ic, texte, faire, on })
+  if (video && tel) {
+    const st = pis && (pis.soustitres || []).length
+    const langues = pis && (pis.audio || []).length > 1
+    if (st) { const s = pis.soustitres.find((x) => x.cle === ici.soustitre); l.push(outil('st', 'soustitres', s ? nomLangue(s.langue || '') || libellePiste(s) : T('ici.aucun'), () => ouvrirFeuille('soustitres'), !!s)) }
+    if (langues) { const a = pis.audio.find((x) => x.rang === ici.audio) || pis.audio[0]; l.push(outil('langue', 'langue', [a.titre || nomLangue(a.langue || ''), canaux(a.canaux)].filter(Boolean).join(' '), () => ouvrirFeuille('langue'))) }
+  } else {
+    if (!video) l.push(outil('paroles', 'paroles', T('lecture.paroles'), () => montrerVue('paroles'), L.vue === 'paroles'))
+    l.push(outil('file', 'file', T('lecture.file'), () => montrerVue('file'), L.vue === 'file'))
+  }
+  l.push(outil('appareils', 'appareil', T('lecture.appareils'), () => ouvrirFeuille('appareils')))
+  if (video) l.push(outil('infos', 'info', T('lecture.infos'), () => montrerVue('infos'), L.vue === 'infos'))
+  if (!(video && tel)) { const m = texteMinuteur(); l.push(outil('minuteur', 'minuteur', m || T('lecture.minuteur'), () => ouvrirFeuille('minuteur'), !!m)) }
+  return l
+}
+let outilsSignature = ''
+function majOutils(v) {
+  const l = outilsDe(v)
+  const sig = JSON.stringify(l.map((o) => [o.cle, o.texte, o.on]))
+  if (sig === outilsSignature) return
+  outilsSignature = sig
+  remplir(L.outils, ...l.map((o) => el('button', { class: 'lecteur__outil', 'aria-pressed': String(!!o.on), onclick: o.faire }, icone(o.ic), el('span', { texte: o.texte }))))
 }
 
 let idAffiche = undefined
@@ -2027,26 +2379,60 @@ function majLecteur() {
   if (!L.titre) return
   const v = etatAffiche()
   const m = $('#mini')
-  const rien = (!surTelephone() && (!capacites || !capacites.modules.lecteur)) || !v || !v.titre
-  m.hidden = rien
-  document.body.classList.toggle('avec-mini', !rien)
-  if (rien) { fermerLecteur(); majSessionMedia(null); return }
+  const tel = surTelephone()
+  const peutPc = !!(capacites && capacites.modules.lecteur)
+  const peutIci = !!(capacites && capacites.modules.streaming)
+  const rien = !v || !v.titre
+  L.rien = rien
+  // Le mini-lecteur reste là, même sans rien en cours, quand il y a un appareil à choisir : c'est là qu'on le choisit.
+  m.hidden = rien && !(peutPc && peutIci)
+  m.classList.toggle('mini--vide', rien)
+  document.body.classList.toggle('avec-mini', !m.hidden)
+  // Un grand écran : le lecteur en colonne à droite, tant que quelque chose joue.
+  const colonne = grandEcran.matches && !rien
+  const etaitColonne = document.body.classList.contains('colonne')
+  document.body.classList.toggle('colonne', colonne)
+  if (colonne) { $('#lecteur').hidden = false; $('#lecteur').classList.add('ouvert') }
+  // Revenu à un petit écran (tablette tournée, fenêtre réduite) : la colonne se referme, le mini-lecteur revient.
+  else if (etaitColonne && !document.body.classList.contains('lecteur-ouvert')) { $('#lecteur').classList.remove('ouvert'); $('#lecteur').hidden = true }
+  // L'endroit où ça joue (ou jouera) : dans le mini-lecteur et en haut du lecteur.
+  const dif = !tel && v && v.diffusion
+  const ouIcone = tel ? (ici.airplay ? 'airplay' : 'telephone') : dif ? 'ampli' : rien && prefs.sortie === 'telephone' && peutIci ? 'telephone' : 'pc'
+  const ou = tel ? T(ici.airplay ? 'ici.airplay' : 'ici.ceTelephone') : dif ? dif.nom : rien && prefs.sortie === 'telephone' && peutIci ? T('ici.ceTelephone') : T('lecture.cePc')
+  const sigOu = ouIcone + '|' + ou
+  if (L.miniOu.dataset.sig !== sigOu) {
+    L.miniOu.dataset.sig = sigOu
+    remplir(L.miniOu, icone(ouIcone), el('span', { texte: ou }))
+    remplir(L.joueIcone, icone(ouIcone))
+  }
+  L.joueTexte.textContent = ou + ' · ' + T(tel ? (ici.airplay ? 'lecture.courtAirplay' : 'lecture.courtTelephone') : dif ? 'lecture.courtAppareil' : 'lecture.courtPc')
+  L.miniAppareils.hidden = !(peutPc || peutIci)
+  if (rien) {
+    L.miniTitre.textContent = T('mini.rien')
+    L.miniLire.hidden = L.miniSuivant.hidden = true
+    L.miniBarre.style.width = '0'
+    idAffiche = undefined
+    L.miniImage.src = IMAGE_VIDE
+    if (feuilleType === 'appareils') majAppareils()
+    fermerLecteur()
+    majSessionMedia(null)
+    majEnCours()
+    return
+  }
+  L.miniLire.hidden = L.miniSuivant.hidden = false
   // La pochette et les textes : seulement quand le morceau change.
   if (v.id !== idAffiche) {
     idAffiche = v.id
     for (const img of [L.miniImage, L.image]) {
-      img.removeAttribute('src')
+      img.src = IMAGE_VIDE
       img.dataset.id = v.id || ''
       if (v.id) chargerVignette(img)
     }
     L.miniTitre.textContent = L.titre.textContent = v.titre
-    L.miniArtiste.textContent = v.artiste || ''
     L.artiste.textContent = v.artiste || ''
     L.artiste.hidden = !v.artiste
-    // Un film : ses infos sous le titre (lues à la fiche, une fois).
-    L.infosFilm.hidden = true
-    const id = v.id
-    infosDe(id).then((e) => { if (e && e.genre === 'video' && idAffiche === id) { L.infosFilm.replaceChildren(blocInfosFilm(e)); L.infosFilm.hidden = false } })
+    L.parolesId = null
+    L.infosId = null
     majEnLecture()
   }
   const pause = !!v.enPause
@@ -2055,6 +2441,7 @@ function majLecteur() {
     L.lire.replaceChildren(icone(pause ? 'lecture' : 'pause'))
     L.miniLire.replaceChildren(icone(pause ? 'lecture' : 'pause'))
     L.lire.setAttribute('aria-label', T(pause ? 'lecture.lire' : 'lecture.pause'))
+    L.miniLire.setAttribute('aria-label', T(pause ? 'lecture.lire' : 'lecture.pause'))
   }
   document.body.dataset.pause = String(pause)
   const d = Math.max(1, Math.round(v.duree || 0))
@@ -2072,37 +2459,32 @@ function majLecteur() {
   }
   L.aleatoire.setAttribute('aria-pressed', String(!!v.aleatoire))
   L.repetition.setAttribute('aria-pressed', String(!!v.repetition && v.repetition !== 'non'))
-  // Sur le téléphone : aléatoire et répétition sont ceux du PC (pas ici) ; un film y saute de 10 s.
-  const tel = surTelephone()
-  const video = tel && !!ici.media && ici.media.tagName === 'VIDEO'
-  L.aleatoire.hidden = L.repetition.hidden = tel
+  const video = v.genre === 'video' || enVideo()
+  const videoIci = tel && !!ici.media && ici.media.tagName === 'VIDEO'
+  // Aléatoire et répétition sont ceux du PC (pas ici) ; un film y saute de 10 s.
+  L.aleatoire.hidden = L.repetition.hidden = tel || video
   L.recul.hidden = L.avance.hidden = !video
-  // Le film prend la place de la jaquette.
-  L.image.hidden = video
-  L.video.hidden = !video
-  // Sous-titres et langue : seulement s'il y a de quoi choisir.
-  const pis = video ? ici.pistes : null
-  const stDispo = !!(pis && (pis.soustitres || []).length)
-  const langueDispo = !!(pis && (pis.audio || []).length > 1)
-  L.pistes.hidden = !(stDispo || langueDispo)
-  L.stBouton.hidden = !stDispo
-  L.langueBouton.hidden = !langueDispo
-  if (stDispo) { const s = pis.soustitres.find((x) => x.cle === ici.soustitre); L.stBouton.lastChild.textContent = s ? nomLangue(s.langue || '') : T('ici.aucun') }
-  if (langueDispo) { const a = pis.audio.find((x) => x.rang === ici.audio) || pis.audio[0]; L.langueBouton.lastChild.textContent = a.titre || nomLangue(a.langue || '') }
-  // Le volume se règle dans l'app partout : PC, ampli, ou EnTube sur ce téléphone (gain), sauf média d'ailleurs.
+  document.body.classList.toggle('video-ici', videoIci)
+  // La scène : le film prend la place de la pochette ; la file, les paroles ou les infos se posent par-dessus.
+  if ((L.vue === 'paroles' && video) || (L.vue === 'file' && videoIci)) L.vue = 'pochette'
+  if (L.vue === 'infos' && !video) L.vue = 'pochette'
+  L.image.hidden = videoIci || L.vue !== 'pochette'
+  L.video.hidden = !videoIci || (L.vue !== 'pochette' && L.vue !== 'infos')
+  L.vueFile.hidden = L.vue !== 'file'
+  L.vueParoles.hidden = L.vue !== 'paroles'
+  L.vueInfos.hidden = L.vue !== 'infos'
+  L.scene.dataset.vue = L.vue
+  // Le volume se règle dans l'app : PC, ampli, ou ce téléphone ; sur iPhone, quand il joue lui-même, ses boutons.
   const sansGain = tel && !gainPossible(ici.media)
-  const dif = v.diffusion
   L.volumeLigne.hidden = sansGain
   L.volumeNote.hidden = !sansGain
-  // Une seule façon de rendre la main au PC : le bandeau du haut (« Écouter sur ▸ Ce PC »), pas de bouton en double.
   L.iciInfo.textContent = ici.info
-  // Le bandeau : « Joue sur : Ce PC », « … : Denon (par le PC) », « … : Ce téléphone — le PC diffuse ».
-  const ou = tel ? T(ici.airplay ? 'ici.airplay' : 'ici.ceTelephone') : dif ? dif.nom : T('lecture.cePc')
-  L.joueTitre.textContent = T(enVideo() ? 'lecture.regardeSur' : 'lecture.joueSur', { ou })
-  L.joueDetail.textContent = T(tel ? (ici.airplay ? 'lecture.detailAirplay' : 'lecture.detailTelephone') : dif ? 'lecture.detailAppareil' : 'lecture.detailPc')
-  L.joueIcone.replaceChildren(icone(tel ? (ici.airplay ? 'airplay' : 'telephone') : dif ? 'appareil' : 'ecouter'))
+  L.iciInfo.hidden = !ici.info
+  majOutils(v)
   if (feuilleType === 'appareils') majAppareils()
   majFile(false)
+  majParoles()
+  majInfos(v)
   majSessionMedia(tel ? v : null)
   molMaj()
   majEnCours()
@@ -2159,54 +2541,211 @@ if (sessionMedia) {
 
 /** Le titre en cours surligné dans une page d'album ouverte. */
 function majEnLecture() {
-  for (const b of document.querySelectorAll('.piste')) b.dataset.joue = String(!!lecteur && b.dataset.id === lecteur.id)
-}
-
-let fileSignature = ''
-function majFile(force) {
-  L.fileBouton.setAttribute('aria-pressed', String(fileOuverte))
-  L.file.hidden = !fileOuverte
-  if (!fileOuverte) return
-  // La file de ce qui joue : celle du téléphone quand il joue lui-même (avant, toujours celle du PC — retour du
-  // 1er déc. : « quand un album est lu, les fichiers suivants et précédents n'apparaissent pas »).
-  const tel = surTelephone()
-  const f = (tel ? ici.file : lecteur && lecteur.file) || []
-  const rang = tel ? ici.rang : lecteur ? lecteur.rang : -1
-  const sig = (tel ? 't' : 'p') + rang + '|' + f.map((x) => x.id).join(',')
-  if (!force && sig === fileSignature) return
-  fileSignature = sig
-  L.file.replaceChildren(...f.map((x, i) => el('li', {}, el('button', { class: 'ligne', 'aria-current': i === rang ? 'true' : null, onclick: () => (tel ? passerIci(x.id, 0, i, f) : commande({ action: 'aller', rang: i })) },
-    el('span', {}, el('b', { texte: x.titre || '—' }), el('small', { texte: x.artiste || '' }))))))
+  const v = etatAffiche()
+  for (const b of document.querySelectorAll('.piste')) b.dataset.joue = String(!!v && b.dataset.id === v.id)
 }
 
 /**
- * La sortie : « PC » (le téléphone télécommande) ou « Ce téléphone » (il lit lui-même). Gardée ; le
- * bouton en haut de l'écran la montre et la change, sans rien lancer.
+ * La file de ce qui joue : celle du téléphone quand il joue lui-même, sinon celle du PC (un extrait de 50 titres
+ * autour du morceau en cours : `debut` est le rang, dans toute la file du PC, du premier titre de l'extrait).
  */
+/** Le rang du morceau en cours du PC dans l'extrait de sa file reçu par le téléphone. */
+const rangPc = () => (lecteur ? (lecteur.rang ?? -1) - (lecteur.fileDebut || 0) : -1)
+function fileActive() {
+  if (surTelephone()) return { tel: true, items: ici.file || [], rang: ici.rang, debut: 0 }
+  const l = lecteur || {}
+  const debut = l.fileDebut || 0
+  return { tel: false, items: l.file || [], rang: (l.rang ?? -1) - debut, debut }
+}
+/** Aller à un titre de la file, le retirer, le déplacer, ou ne garder que le morceau en cours. */
+function fileAller(i) {
+  const f = fileActive()
+  if (f.tel) passerIci(f.items[i].id, 0, i, f.items)
+  else commande({ action: 'aller', rang: f.debut + i })
+}
+function fileRetirer(i) {
+  const f = fileActive()
+  if (i === f.rang) return
+  if (!f.tel) return commande({ action: 'retirer', rang: f.debut + i })
+  ici.file.splice(i, 1)
+  if (i < ici.rang) ici.rang--
+  majFile(true)
+}
+function fileDeplacer(i, j) {
+  const f = fileActive()
+  if (i === j) return
+  if (!f.tel) return commande({ action: 'deplacer', rang: f.debut + i, vers: f.debut + j })
+  const courant = ici.file[ici.rang]
+  const [x] = ici.file.splice(i, 1)
+  ici.file.splice(j, 0, x)
+  ici.rang = ici.file.indexOf(courant)
+  majFile(true)
+}
+function fileVider() {
+  const f = fileActive()
+  if (!f.tel) return commande({ action: 'vider' })
+  ici.file = ici.rang >= 0 ? [ici.file[ici.rang]] : []
+  ici.rang = ici.file.length ? 0 : -1
+  majFile(true)
+}
+
+/**
+ * La file d'attente, à la place de la pochette (maquette v2) : les titres déjà joués (grisés), le morceau en cours,
+ * puis ceux à suivre. Un toucher y va ; glisser une ligne vers la gauche la retire ; la poignée ≡ la déplace.
+ */
+let fileSignature = ''
+function majFile(force) {
+  if (!L.vueFile || L.vue !== 'file') return
+  const f = fileActive()
+  const sig = (f.tel ? 't' : 'p') + f.debut + ':' + f.rang + '|' + f.items.map((x) => x.id).join(',')
+  if (!force && sig === fileSignature) return
+  fileSignature = sig
+  const ligneFile = (x, i) => {
+    const passe = i < f.rang
+    const courant = i === f.rang
+    const b = el('button', { class: 'ligne', 'aria-current': courant ? 'true' : null, onclick: () => { if (!b.dataset.glisse) fileAller(i) } },
+      el('span', { class: 'file__num', texte: String(f.debut + i + 1) }),
+      el('span', {}, el('b', { texte: x.titre || '—' }), el('small', { texte: x.artiste || '' })))
+    const li = el('li', { class: 'file__ligne' + (passe ? ' file__ligne--passe' : '') }, el('span', { class: 'file__fond' }, icone('fermer'), T('file.retirer')), b)
+    if (!courant) {
+      glisserPourRetirer(li, b, () => fileRetirer(i))
+      if (!passe) {
+        const poignee = el('span', { class: 'file__poignee', 'aria-hidden': 'true' }, icone('poignee'))
+        b.append(poignee)
+        brancherPoignee(li, poignee, i, f.rang + 1, f.items.length - 1)
+      }
+    }
+    return li
+  }
+  const passes = f.items.slice(0, Math.max(0, f.rang))
+  const suite = f.items.slice(f.rang + 1)
+  remplir(L.vueFile,
+    el('div', { class: 'file__tete' }, el('b', { texte: T('lecture.file') }), suite.length ? el('button', { class: 'lien', onclick: () => { if (confirm(T('file.viderConfirmer'))) fileVider() }, texte: T('file.vider') }) : null),
+    passes.length ? el('p', { class: 'file__groupe', texte: T('file.joues') }) : null,
+    el('ol', { class: 'file' }, passes.map((x, i) => ligneFile(x, i))),
+    f.rang >= 0 && f.items[f.rang] ? el('ol', { class: 'file' }, ligneFile(f.items[f.rang], f.rang)) : null,
+    el('p', { class: 'file__groupe', texte: T('file.aSuivre') }),
+    suite.length ? el('ol', { class: 'file' }, suite.map((x, k) => ligneFile(x, f.rang + 1 + k))) : el('p', { class: 'discret', texte: T('file.vide') }))
+  // Le morceau en cours se voit sans chercher.
+  const c = L.vueFile.querySelector('[aria-current="true"]')
+  if (c && force !== 'garder') c.scrollIntoView({ block: 'center' })
+}
+/** Glisser une ligne vers la gauche (plus de 90 px) la retire ; moins, elle revient. */
+function glisserPourRetirer(li, b, retirer) {
+  let x0 = null
+  let y0 = 0
+  let dx = 0
+  b.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.file__poignee')) return; x0 = ev.clientX; y0 = ev.clientY; dx = 0; b.dataset.glisse = '' })
+  b.addEventListener('pointermove', (ev) => {
+    if (x0 === null) return
+    const nx = ev.clientX - x0
+    if (!b.dataset.glisse && (Math.abs(ev.clientY - y0) > 12 || Math.abs(nx) < 12)) { if (Math.abs(ev.clientY - y0) > 12) x0 = null; return }
+    b.dataset.glisse = '1'
+    li.classList.add('file__ligne--glisse')
+    dx = Math.min(0, nx)
+    b.style.transform = 'translateX(' + dx + 'px)'
+    li.classList.toggle('file__ligne--retire', dx < -90)
+  })
+  const fin = () => {
+    if (x0 === null) return
+    x0 = null
+    b.style.transform = ''
+    li.classList.remove('file__ligne--retire', 'file__ligne--glisse')
+    if (dx < -90) retirer()
+    setTimeout(() => { b.dataset.glisse = '' }, 0)
+  }
+  b.addEventListener('pointerup', fin)
+  b.addEventListener('pointercancel', fin)
+}
+/** La poignée ≡ : on tient, on monte ou on descend, on lâche ; le titre prend la place d'arrivée (entre `min` et `max`). */
+function brancherPoignee(li, poignee, i, min, max) {
+  poignee.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault()
+    ev.stopPropagation()
+    const h = li.offsetHeight || 52
+    const y0 = ev.clientY
+    let k = 0
+    poignee.setPointerCapture(ev.pointerId)
+    li.classList.add('file__ligne--tenue')
+    const bouger = (e) => {
+      const dy = e.clientY - y0
+      k = Math.round(dy / h)
+      li.style.transform = 'translateY(' + dy + 'px)'
+    }
+    const fin = () => {
+      poignee.removeEventListener('pointermove', bouger)
+      li.classList.remove('file__ligne--tenue')
+      li.style.transform = ''
+      const j = Math.max(min, Math.min(max, i + k))
+      if (j !== i) fileDeplacer(i, j)
+    }
+    poignee.addEventListener('pointermove', bouger)
+    poignee.addEventListener('pointerup', fin, { once: true })
+    poignee.addEventListener('pointercancel', fin, { once: true })
+  })
+}
+
+// ── Les paroles (maquette v2) : celles du PC (fichier posé à côté, ou gardées par EnTube), la ligne en cours suivie ──
+const PAROLES = new Map()
+function parolesDe(id) {
+  if (!PAROLES.has(id)) {
+    PAROLES.set(id, api('/api/v1/paroles/' + encodeURIComponent(id)).catch((e) => { PAROLES.delete(id); return { erreur: e.message } }))
+    if (PAROLES.size > 30) PAROLES.delete(PAROLES.keys().next().value)
+  }
+  return PAROLES.get(id)
+}
+let parolesTouchees = 0
+function majParoles() {
+  if (!L.vueParoles || L.vue !== 'paroles') return
+  const v = etatAffiche()
+  if (!v || !v.id) return
+  if (L.parolesId !== v.id) {
+    L.parolesId = v.id
+    L.parolesLignes = null
+    remplir(L.vueParoles, el('p', { class: 'discret', texte: T('chargement') }))
+    const id = v.id
+    parolesDe(id).then((p) => {
+      if (L.parolesId !== id) return
+      if (p.erreur) return remplir(L.vueParoles, el('p', { class: 'discret', texte: p.erreur }))
+      if (p.datees) {
+        L.parolesLignes = p.lignes.map((x) => ({ ...x, el: el('button', { class: 'paroles__ligne', onclick: () => { const s = x.debut / 1000; if (ici.media) ici.media.currentTime = s; else commande({ action: 'seek', position: s }) } }, x.texte || '♪') }))
+        remplir(L.vueParoles, ...L.parolesLignes.map((x) => x.el))
+        L.parolesCourante = -1
+        majParoles()
+      } else if (p.texte) remplir(L.vueParoles, el('p', { class: 'paroles__texte', texte: p.texte }))
+      else remplir(L.vueParoles, el('p', { class: 'discret paroles__rien', texte: T('paroles.aucune') }))
+    })
+    return
+  }
+  const l = L.parolesLignes
+  if (!l || !l.length) return
+  const t = (v.position || 0) * 1000 + 250
+  let k = -1
+  for (let i = 0; i < l.length && l[i].debut <= t; i++) k = i
+  if (k === L.parolesCourante) return
+  if (L.parolesCourante >= 0 && l[L.parolesCourante]) l[L.parolesCourante].el.removeAttribute('aria-current')
+  L.parolesCourante = k
+  if (k >= 0) {
+    l[k].el.setAttribute('aria-current', 'true')
+    if (Date.now() - parolesTouchees > 4000) l[k].el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+}
+/** Les infos d'un film à la place de l'image (maquette v2) : année, genres, durée, équipe, résumé. */
+function majInfos(v) {
+  if (!L.vueInfos || L.vue !== 'infos' || !v || !v.id || L.infosId === v.id) return
+  L.infosId = v.id
+  remplir(L.vueInfos, el('p', { class: 'discret', texte: T('chargement') }))
+  const id = v.id
+  infosDe(id).then((e) => { if (L.infosId === id) remplir(L.vueInfos, e ? blocInfosFilm(e) : el('p', { class: 'discret', texte: T('infos.aucune') })) })
+}
+
+/** La sortie : « PC » (le téléphone télécommande) ou « Ce téléphone » (il lit lui-même) ; gardée, sans rien lancer. */
 function choisirSortie(s, silencieux) {
   prefs.sortie = s
   garderPrefs()
-  majBoutonSortie()
+  majLecteur()
+  majReprise(true)
   if (!silencieux) etat(T(s === 'telephone' ? 'sortie.choisieTelephone' : 'sortie.choisiePc'), true)
-}
-function majBoutonSortie() {
-  const b = $('#sortie')
-  if (!b) return
-  // Les deux choix n'existent qu'avec les deux droits ; sinon, rien à choisir.
-  b.hidden = !(capacites && capacites.modules.lecteur && capacites.modules.streaming)
-  const tel = prefs.sortie === 'telephone'
-  b.replaceChildren(icone(tel ? 'telephone' : 'ecouter'), el('span', { texte: T(tel ? 'sortie.telephone' : 'sortie.pc') }))
-  b.setAttribute('aria-label', T(enVideo() ? 'ici.regarderSur' : 'ici.ecouterSur') + ' ' + T(tel ? 'sortie.telephone' : 'sortie.pc'))
-  b.dataset.on = String(tel)
-}
-
-/** « Écouter sur » (ou « Regarder sur »), ouvert depuis le haut de l'écran, même quand rien ne joue. */
-function ouvrirSorties() {
-  ouvrirPage((c) => {
-    L.appareilsPage = el('div', { class: 'appareils' })
-    remplir(c, el('h1', { class: 'titre-page', texte: T(enVideo() ? 'ici.regarderSur' : 'ici.ecouterSur') }), L.appareilsPage)
-    majAppareils(L.appareilsPage)
-  })
 }
 /** Ce qui joue (ou jouerait) est une vidéo : « Regarder sur ». */
 const enVideo = () => { const v = etatAffiche(); return !!(v && v.genre === 'video') || !!(ici.media && ici.media.tagName === 'VIDEO') }
@@ -2228,7 +2767,7 @@ function majAppareils(cible) {
   const video = enVideo()
   // Redessinée seulement quand quelque chose change (un toucher n'est pas perdu en route).
   if (!cible) {
-    const sig = JSON.stringify([tel, dif && dif.id, liste.map((a) => a.id), prefs.sortie, ici.airplay, ici.airplayDispo, ici.distanteDispo, video, ici.relaisAide])
+    const sig = JSON.stringify([tel, dif && dif.id, liste.map((a) => a.id), prefs.sortie, ici.airplay, ici.airplayDispo, ici.distanteDispo, video, ici.relaisAide, activitesLecture().map((a) => [a.ou, a.titre])])
     if (sig === appareilsSignature && dans.childElementCount) return
     appareilsSignature = sig
   }
@@ -2244,7 +2783,7 @@ function majAppareils(cible) {
   const enCours = lecteur && lecteur.id && !lecteur.enPause
   const fermer = () => { if (dans === L.feuilleContenu) fermerFeuille(); else history.back() }
   // Le téléphone prend la lecture (pour lui, ou pour la relayer) : ce qui jouait sur le PC passe ici.
-  const prendreIci = () => { choisirSortie('telephone', true); if (!tel && enCours) passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) }
+  const prendreIci = () => { choisirSortie('telephone', true); if (!tel && enCours) passerIci(lecteur.id, lecteur.position || 0, rangPc()) }
   const aide = (cle) => { ici.relaisAide = cle; majAppareils(dans) }
   const relais = []
   if (peutIci && surIos()) {
@@ -2258,13 +2797,22 @@ function majAppareils(cible) {
     if (tel && ici.distanteDispo && ici.media.remote) relais.push(choix(T('ici.diffuserDepuisTelephone'), null, false, () => ici.media.remote.prompt().catch(() => null), 'appareil'))
     relais.push(choix(T('ici.relaisCaster'), T('ici.relaisCasterGeste'), false, () => { prendreIci(); if (tel && video) pleinEcran(); aide('caster') }, 'appareil'))
   }
+  // « Ce qui joue » (maquette v2) : chaque lecture en cours, où, avec ■ pour l'arrêter ; puis « Tout arrêter ».
+  const act = activitesLecture()
+  const ligneJoue = (a) => {
+    const titre = el('small', { class: 'appareil__joue', texte: a.titre ? '▶ ' + a.titre : '' })
+    if (!a.titre && a.idTitre) infosDe(a.idTitre).then((e) => { if (e && e.titre) titre.textContent = '▶ ' + e.titre })
+    return el('div', { class: 'appareil' }, icone(a.icone), el('span', {}, a.ou + (a.detail ? ' · ' + a.detail : ''), titre),
+      el('button', { class: 'appareil__stop', 'aria-label': T('encours.arreter') + ' : ' + a.ou, onclick: a.arreter }, icone('stop')))
+  }
   dans.replaceChildren(...[
-    dans === L.feuilleContenu ? el('h3', { class: 'feuille__titre', texte: T(video ? 'ici.regarderSur' : 'ici.ecouterSur').replace(/\s*:\s*$/, '') }) : null,
+    act.length ? el('p', { class: 'groupe', texte: T('encours.titre') }) : null,
+    act.length ? el('div', { class: 'liste-choix' }, act.map(ligneJoue)) : null,
+    act.length ? el('button', { class: 'tout-arreter', onclick: () => arreterPartout('tout') }, icone('stop'), T('encours.toutArreter')) : null,
     peutPc ? el('p', { class: 'groupe', texte: T('sortie.groupePc') }) : null,
     peutPc ? el('div', { class: 'liste-choix' },
       choix(T('lecture.cePc'), null, !dif && !tel && prefs.sortie !== 'telephone', () => { versPc(); fermer() }, 'ecouter'),
       ...liste.map((a) => choix(a.nom, T('sortie.parLePc'), !!dif && dif.id === a.id, () => { versAppareil(a); fermer() }))) : null,
-    dif ? el('button', { class: 'bouton bouton--alerte', onclick: () => commande({ action: 'revenirIci' }), texte: T('lecture.arreterDiffusion', { nom: dif.nom }) }) : null,
     peutPc && !liste.length ? el('p', { class: 'aide', texte: T('lecture.aucunAppareilTel') }) : null,
     // Les appareils du réseau (ampli, télé) : le PC les cherche, puis leur envoie la lecture (diffusion).
     peutPc ? el('button', { class: 'bouton bouton--doux', onclick: (ev) => chercherAppareils(ev.currentTarget, dans) }, icone('appareil'), T('lecture.chercherAppareils')) : null,
@@ -2330,13 +2878,14 @@ function choisirNavigation(n) {
   garderPrefs()
   appliquerNavigation()
 }
-/** Classique ou Molette, d'après la préférence : la molette passe devant, les onglets et le mini-lecteur s'effacent. */
+/**
+ * Classique ou Molette, d'après la préférence : la molette prend la place des pages ; l'en-tête et les onglets
+ * restent (maquette v2 : on n'est jamais coincé), le mini-lecteur s'efface (l'écran de la molette montre ce qui joue).
+ */
 function appliquerNavigation() {
-  // Un détour par la navigation normale (Sharo, Hubs, Rechercher, Réglages) : la molette reste le choix retenu.
+  // Un détour par la navigation normale (Sharo, Rechercher, une page) : la molette reste le choix retenu.
   if (!navigationMolette()) MOL.detour = false
   const oui = navigationMolette() && !!capacites && !MOL.detour
-  const retour = $('#retourMolette')
-  if (retour) retour.hidden = !(navigationMolette() && MOL.detour)
   document.body.classList.toggle('en-molette', oui)
   if (oui) {
     if (!MOL.el) construireMolette()
@@ -2344,8 +2893,25 @@ function appliquerNavigation() {
     if (!MOL.pile.length) { MOL.pile = [{ type: 'racine' }]; MOL.sel = [0] }
     molDessiner()
   } else if (MOL.el) MOL.el.hidden = true
-  const b = $('#navMolette')
-  if (b) { b.setAttribute('aria-pressed', String(oui)); b.hidden = navigationMolette() && !!MOL.detour }
+  actionsVue()
+}
+/**
+ * Un onglet touché en navigation Molette : Accueil, Musique et Vidéos ouvrent leur menu sur la molette ; Sharo et
+ * Rechercher, leur page normale (la molette revient par son icône, en haut). Rend `false` si l'onglet n'a pas de menu.
+ */
+function molOnglet(v) {
+  const menus = { accueil: [], musique: [{ type: 'musique' }], videos: [{ type: 'titres', genre: 'video', titre: T('biblio.videos') }] }
+  if (!menus[v]) { MOL.detour = true; appliquerNavigation(); return false }
+  MOL.detour = false
+  fermerPages()
+  fermerFeuille()
+  MOL.pile = [{ type: 'racine' }, ...menus[v]]
+  MOL.sel = MOL.pile.map(() => 0)
+  vueCourante = v
+  for (const b of $('#nav').children) b.setAttribute('aria-current', b.dataset.vue === v ? 'page' : 'false')
+  $('#titreVue').textContent = T('nav.' + v)
+  appliquerNavigation()
+  return true
 }
 
 /**
@@ -2362,6 +2928,7 @@ function molRetour() {
   MOL.detour = false
   fermerPages()
   appliquerNavigation()
+  $('#titreVue').textContent = T('nav.' + (VUES[vueCourante] ? vueCourante : 'accueil'))
 }
 
 function construireMolette() {
@@ -2379,12 +2946,8 @@ function construireMolette() {
   MOL.centre = el('button', { class: 'mol-centre', 'aria-label': T('molette.centre') })
   MOL.roue = el('div', { class: 'mol-roue', role: 'group', 'aria-label': T('molette.roue') }, ...reperes, MOL.centre)
   MOL.el = el('div', { class: 'molette-app', id: 'moletteApp' },
-    el('div', { class: 'mol-haut' },
-      el('button', { class: 'mol-classique', onclick: () => choisirNavigation('classique') }, '‹ ', T('molette.classique')),
-      el('span', { class: 'mol-haut__droite' },
-        capacites.modules.sharo ? el('button', { class: 'mol-sharo', 'aria-label': T('nav.sharo'), onclick: () => molDetour('sharo', capacites.modules.sharoLire || capacites.modules.partages ? 'amis' : 'hubs') }, icone('sharo'), el('span', { texte: T('nav.sharo') })) : null,
-        MOL.indicateur)),
-    el('div', { class: 'mol-ecran' }, el('div', { class: 'mol-barre' }, MOL.titre, MOL.ou), MOL.corps, MOL.choixEl, MOL.bulle),
+    // Le retour à la navigation classique et Sharo sont en haut et dans les onglets (maquette v2) : pas ici en double.
+    el('div', { class: 'mol-ecran' }, el('div', { class: 'mol-barre' }, MOL.indicateur, MOL.titre, MOL.ou), MOL.corps, MOL.choixEl, MOL.bulle),
     MOL.roue)
   document.body.append(MOL.el)
   brancherRoue()
@@ -2414,11 +2977,8 @@ async function molLignes(n) {
       HL.liste.length && { texte: T('biblio.horsLigne'), ouvre: { type: 'horsLigne', titre: T('biblio.horsLigne') } },
       (m.lecteur || m.streaming) && { texte: T('molette.ecouterSur'), ouvre: { type: 'sorties' } },
       (m.lecteur || surTelephone()) && { texte: T('lecture.file'), ouvre: { type: 'file', titre: T('lecture.file') } },
-      m.sharo && (m.sharoLire || m.partages) && { texte: T('nav.sharo'), action: () => molDetour('sharo', 'amis') },
-      m.hubs && { texte: T('sharo.onglet.hubs'), action: () => molDetour('sharo', 'hubs') },
-      m.bibliotheque && { texte: T('nav.rechercher'), action: () => molDetour('rechercher') },
-      { texte: T('nav.reglages'), action: () => molDetour('reglages') },
-      { texte: T('molette.classique'), action: () => choisirNavigation('classique') }].filter(Boolean)
+      // Sharo, Rechercher et Réglages : par les onglets et l'engrenage, toujours là (maquette v2).
+    ].filter(Boolean)
   } else if (n.type === 'musique') {
     l = [
       { texte: T('biblio.artistes'), ouvre: { type: 'artistes', titre: T('biblio.artistes') } },
@@ -2460,9 +3020,10 @@ async function molLignes(n) {
   } else if (n.type === 'file') {
     garder = false
     const tel = surTelephone()
-    const f = tel ? ici.file : (lecteur && lecteur.file) || []
-    const rang = tel ? ici.rang : lecteur ? lecteur.rang : -1
-    l = f.map((x, k) => ({ texte: x.titre || '—', petit: x.artiste || '', coche: k === rang, action: () => { if (tel) passerIci(f[k].id, 0, k, f); else commande({ action: 'aller', rang: k }); molOuvrir({ type: 'lecture' }) } }))
+    const fa = fileActive()
+    const f = fa.items
+    const rang = fa.rang
+    l = f.map((x, k) => ({ texte: x.titre || '—', petit: x.artiste || '', coche: k === rang, action: () => { fileAller(k); molOuvrir({ type: 'lecture' }) } }))
   }
   if (garder) MOL.cache.set(cle, l)
   return l
@@ -2505,7 +3066,7 @@ function molSorties() {
   }
   if (capacites.modules.streaming || tel) {
     const enCours = lecteur && lecteur.id && !lecteur.enPause
-    l.push({ nom: T('ici.ceTelephone'), actif: tel || (!dif && prefs.sortie === 'telephone'), ici: true, faire: () => { choisirSortie('telephone', true); if (!tel && enCours) passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) } })
+    l.push({ nom: T('ici.ceTelephone'), actif: tel || (!dif && prefs.sortie === 'telephone'), ici: true, faire: () => { choisirSortie('telephone', true); if (!tel && enCours) passerIci(lecteur.id, lecteur.position || 0, rangPc()) } })
   }
   return l
 }
@@ -2528,7 +3089,7 @@ function molBasculer(vers) {
     if (!capacites.modules.streaming || tel) return
     choisirSortie('telephone', true)
     const v = etatAffiche()
-    if (lecteur && lecteur.id) passerIci(lecteur.id, Math.floor((v && v.position) || lecteur.position || 0), lecteur.rang)
+    if (lecteur && lecteur.id) passerIci(lecteur.id, Math.floor((v && v.position) || lecteur.position || 0), rangPc())
     molBulle(T('molette.passeIci'))
   }
   molCran()
@@ -2876,9 +3437,11 @@ async function vueSharo() {
   const m = capacites.modules
   const onglets = [m.sharoLire && 'amis', m.hubs && 'hubs', m.partages && 'partages', m.sharoLire && 'pc'].filter(Boolean)
   if (!onglets.includes(sharoOnglet)) sharoOnglet = onglets[0]
-  const segments = el('div', { class: 'segments', role: 'tablist' }, onglets.map((o) => el('button', { role: 'tab', 'aria-selected': String(sharoOnglet === o), onclick: () => { sharoOnglet = o; vueSharo() }, texte: T('sharo.onglet.' + o) })))
+  // Les rubriques en pastilles à icône, comme Musique et Vidéos (maquette v2) ; le titre est dans l'en-tête.
+  const icones = { amis: 'sharo', hubs: 'hub', partages: 'partager', pc: 'transfert' }
+  const segments = puces(onglets.map((o) => [o, icones[o]]), sharoOnglet, (o) => { sharoOnglet = o; vueSharo() }, 'sharo.onglet.')
   const corps = el('div', {}, squelette(5))
-  vue.replaceChildren(el('h1', { class: 'titre-page', texte: 'Sharo' }), segments, corps)
+  remplir(vue, segments, corps)
   try {
     const e = await api('/api/v1/sharo')
     if (!e.actif) return corps.replaceChildren(el('p', { class: 'note', texte: T('sharo.inactif') }))
@@ -3314,13 +3877,35 @@ async function rendrePartagerSharo(c, portee) {
 }
 
 // ── Navigation ────────────────────────────────────────────────────────
-const VUES = { ecouter: vueEcouter, bibliotheque: vueBibliotheque, rechercher: vueRechercher, sharo: vueSharo, reglages: vueReglages }
+const VUES = { accueil: vueAccueil, musique: vueMusique, videos: vueVideos, sharo: vueSharo, rechercher: vueRechercher }
+const ICONES_VUES = { accueil: 'accueil', musique: 'musique', videos: 'film', sharo: 'sharo', rechercher: 'rechercher' }
 const defilement = {}
+/**
+ * Les boutons de l'en-tête (maquette v2) : ceux de la vue (⤨ dans Musique…), puis la molette (rose quand elle est
+ * choisie ; la toucher ramène la navigation classique) et l'engrenage, dont la pastille dit l'état de la liaison.
+ */
+function actionsVue(...propres) {
+  const a = $('#actionsVue')
+  if (!a || !capacites) return
+  const molette = navigationMolette() && !MOL.detour
+  remplir(a, ...propres,
+    el('button', { id: 'navMolette', class: 'tete__bouton', 'aria-label': T(molette ? 'molette.classique' : 'molette.passer'), title: T(molette ? 'molette.classique' : 'molette.passer'), 'aria-pressed': String(molette), onclick: () => (MOL.detour ? molRetour() : choisirNavigation(navigationMolette() ? 'classique' : 'molette')) }, icone('molette')),
+    el('button', { class: 'tete__bouton', 'aria-label': T('nav.reglages'), title: T('nav.reglages'), onclick: ouvrirReglages }, icone('reglages'), el('i', { id: 'pointLiaison', class: 'point-liaison', 'data-ok': String(liaisonOk) })))
+}
+/** Un onglet touché : sa vue ; en navigation Molette, le menu de la molette qui lui répond. */
+function toucherOnglet(v) {
+  if (navigationMolette() && molOnglet(v)) return
+  afficher(v)
+}
 function afficher(v) {
+  if (!VUES[v]) v = 'accueil'
   defilement[vueCourante] = window.scrollY
   vueCourante = v
   fermerPages()
+  fermerFeuille()
   for (const b of $('#nav').children) b.setAttribute('aria-current', b.dataset.vue === v ? 'page' : 'false')
+  $('#titreVue').textContent = T('nav.' + v)
+  actionsVue()
   window.scrollTo(0, 0)
   Promise.resolve(VUES[v]())
     .then(() => { if (vueCourante === v && defilement[v]) window.scrollTo(0, defilement[v]) })
@@ -3370,20 +3955,19 @@ async function demarrer() {
     api('/api/v1/lecteur').then((r) => { lecteur = r.lecteur; recuA = performance.now(); majLecteur() }).catch(() => null)
     ouvrirFlux()
   } else etat(T('connecte'), true)
-  afficher(capacites.modules.bibliotheque ? 'bibliotheque' : 'ecouter')
+  afficher('accueil')
 }
 
 /** Les onglets : seulement ce que l'appareil a le droit de faire (pas de bouton qui ne mènerait nulle part). */
 function construireNav() {
   const nav = $('#nav')
-  nav.replaceChildren()
-  const vues = ['ecouter', capacites.modules.bibliotheque && 'bibliotheque', capacites.modules.bibliotheque && 'rechercher', capacites.modules.sharo && 'sharo', 'reglages'].filter(Boolean)
-  for (const v of vues) nav.append(el('button', { 'data-vue': v, 'aria-current': v === vueCourante ? 'page' : 'false', onclick: () => afficher(v) }, icone(v), el('span', { texte: T('nav.' + v) })))
+  const m = capacites.modules
+  // Seulement ce que l'appareil a le droit de faire (pas d'onglet qui ne mènerait nulle part).
+  const vues = ['accueil', m.bibliotheque && 'musique', m.bibliotheque && 'videos', m.sharo && 'sharo', m.bibliotheque && 'rechercher'].filter(Boolean)
+  remplir(nav, ...vues.map((v) => el('button', { 'data-vue': v, 'aria-current': v === vueCourante ? 'page' : 'false', onclick: () => toucherOnglet(v) }, icone(ICONES_VUES[v]), el('span', { texte: T('nav.' + v) }))))
   nav.hidden = false
-  if (!$('#sortie')) $('#etat').before(el('button', { id: 'sortie', class: 'sortie', hidden: true, onclick: ouvrirSorties }))
-  if (!$('#retourMolette')) $('#sortie').before(el('button', { id: 'retourMolette', class: 'tete__retour-molette', hidden: true, onclick: molRetour }, '‹ ', T('molette.retour')))
-  if (!$('#navMolette')) $('#sortie').before(el('button', { id: 'navMolette', class: 'tete__molette', 'aria-label': T('molette.passer'), 'aria-pressed': 'false', onclick: () => choisirNavigation('molette') }, icone('molette')))
-  majBoutonSortie()
+  $('#titreVue').textContent = T('nav.' + vueCourante)
+  actionsVue()
   return vues
 }
 
@@ -3403,7 +3987,7 @@ async function rafraichirCapacites() {
   capacites = c
   const vues = construireNav()
   if (!capacites.modules.streaming && surTelephone()) quitterIci(false)
-  afficher(vues.includes(vueCourante) ? vueCourante : 'ecouter')
+  afficher(vues.includes(vueCourante) ? vueCourante : 'accueil')
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) rafraichirCapacites() })
 
@@ -3443,9 +4027,11 @@ async function appliquerApparence(refaire) {
   const a = await api('/api/v1/apparence').catch(() => null)
   if (!a) return
   const racine = document.documentElement
-  if (a.mode === 'clair' || a.mode === 'sombre') racine.dataset.theme = a.mode
+  // Réglages ▸ Apparence (maquette v2) : clair ou sombre sur ce téléphone, sinon comme le PC.
+  const mode = prefs.theme === 'clair' || prefs.theme === 'sombre' ? prefs.theme : a.mode
+  if (mode === 'clair' || mode === 'sombre') racine.dataset.theme = mode
   else delete racine.dataset.theme
-  const sombre = a.mode === 'sombre' || (a.mode !== 'clair' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const sombre = mode === 'sombre' || (mode !== 'clair' && window.matchMedia('(prefers-color-scheme: dark)').matches)
   const accent = sombre ? a.accentSombre : a.accent
   if (/^#[0-9a-f]{6}$/i.test(accent || '')) {
     racine.style.setProperty('--accent', accent)

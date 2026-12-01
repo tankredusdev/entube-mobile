@@ -18,6 +18,7 @@
   --rayon: 12px;
   --nav: 56px;
   --mini: 64px;
+  --tete: 52px;
   color-scheme: light dark;
 }
 /* Clair ou sombre : comme le PC s'il le demande (`data-theme`), sinon comme le téléphone. */
@@ -62,18 +63,22 @@ button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: var(--accent-lisible); }
 
-/* La tête : discrète, l'état de la connexion à droite. */
-.tete { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; background: var(--verre); -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px); }
-.tete img { width: 22px; height: 22px; }
-.tete b { font-size: 0.882rem; font-weight: 600; }
-/* La sortie choisie (PC ou ce téléphone), en haut : un toucher la change. */
-.sortie { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 2px 10px; border: 1px solid var(--bord); border-radius: 999px; background: var(--surface); color: var(--texte); font: inherit; font-size: 0.8rem; font-weight: 600; }
-.sortie svg { width: 16px; height: 16px; }
-.sortie[data-on='true'] { border-color: var(--accent); color: var(--accent-lisible); }
-.sortie + .etat { margin-left: 8px; }
-.etat { margin-left: auto; font-size: 0.706rem; color: var(--discret); }
-.etat[data-ok="true"] { color: var(--ok); }
-.etat[data-ok="false"] { color: var(--alerte); }
+/* L'en-tête (maquette v2) : le nom de l'onglet en grand ; à droite, ses boutons, la molette et l'engrenage. */
+.tete { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 6px; min-height: var(--tete); padding: calc(6px + env(safe-area-inset-top)) 12px 6px 16px; background: var(--verre); -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px); }
+.tete__titre { flex: 1; min-width: 0; margin: 0; font-size: 1.65rem; font-weight: 800; letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tete__actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.tete__bouton { position: relative; width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--surface); color: var(--texte); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.tete__bouton--nu { background: none; }
+.tete__bouton svg { width: 22px; height: 22px; }
+.tete__bouton[aria-pressed="true"] { background: var(--accent); color: var(--accent-texte); }
+/* La pastille de l'engrenage : la liaison avec le PC (verte : reliée ; orange : coupée). */
+.point-liaison { position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--discret); box-shadow: 0 0 0 2px var(--fond); }
+.point-liaison[data-ok="true"] { background: var(--ok); }
+.point-liaison[data-ok="false"] { background: var(--alerte); }
+/* Un message du moment, sous l'en-tête, quelques secondes. */
+.etat { position: fixed; z-index: 12; left: 50%; top: calc(var(--tete) + 8px + env(safe-area-inset-top)); transform: translate(-50%, -8px); max-width: min(92vw, 520px); padding: 8px 14px; border-radius: 999px; background: rgb(0 0 0 / 0.8); color: #fff; font-size: 0.8rem; font-weight: 600; text-align: center; opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; }
+.etat.vu { opacity: 1; transform: translate(-50%, 0); }
+.etat[data-ok="false"] { background: var(--alerte); }
 
 main { padding: 4px 16px calc(var(--nav) + 24px + env(safe-area-inset-bottom)); max-width: 900px; margin: 0 auto; outline: none; }
 body.avec-mini main { padding-bottom: calc(var(--nav) + var(--mini) + 32px + env(safe-area-inset-bottom)); }
@@ -84,17 +89,6 @@ h3 { font-size: 1.0rem; margin: 20px 0 8px; }
 p { margin: 8px 0; }
 .discret { color: var(--discret); font-size: 0.882rem; }
 .carte { background: var(--surface); border-radius: var(--rayon); padding: 14px; margin-bottom: 12px; }
-/* « En cours » : ce qui joue, où, et de quoi l'arrêter. */
-.en-cours__tete { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.en-cours__tout { width: auto; margin: 0; min-height: 36px; padding: 0 12px; font-size: 0.82rem; }
-.en-cours__tout svg, .en-cours__liste svg { width: 18px; height: 18px; flex: none; }
-.en-cours__liste { list-style: none; margin: 8px 0 0; padding: 0; }
-.en-cours__liste li { display: flex; align-items: center; gap: 10px; min-height: 48px; border-top: 0.5px solid var(--bord); }
-.en-cours__liste li > svg { color: var(--accent-lisible); }
-.en-cours__liste span { flex: 1; min-width: 0; }
-.en-cours__liste b, .en-cours__liste small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.en-cours__liste small { color: var(--discret); }
-.en-cours__stop { width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--surface-2); color: var(--danger); display: inline-flex; align-items: center; justify-content: center; }
 /* L'invitation à poser EnTube sur l'écran d'accueil (iPhone) : l'icône, puis la marche à suivre. */
 .invitation__tete { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
 .invitation__tete img { border-radius: 11px; flex: none; }
@@ -185,23 +179,25 @@ p { margin: 8px 0; }
 .mini__avance { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); transition: width 0.4s linear; }
 
 /* Le lecteur plein écran : il monte du bas, la pochette en grand. */
-.lecteur { position: fixed; inset: 0; z-index: 7; overflow-y: auto; background: linear-gradient(180deg, var(--surface-2), var(--fond) 70%); padding: calc(8px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); transform: translateY(100%); transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.lecteur { position: fixed; inset: 0; z-index: 7; display: flex; flex-direction: column; overflow: hidden; background: linear-gradient(180deg, var(--surface-2), var(--fond) 70%); padding: calc(6px + env(safe-area-inset-top)) 20px calc(14px + env(safe-area-inset-bottom)); transform: translateY(100%); transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .lecteur.ouvert { transform: none; }
 .lecteur__fermer { display: block; margin: 0 auto 6px; width: 64px; height: 28px; border: 0; background: none; color: var(--discret); }
 .lecteur__fermer svg { width: 28px; height: 28px; }
 .lecteur__haut { display: flex; justify-content: center; padding: 8px 0 22px; }
 /* ── La navigation « Molette » (maquette du 1er déc.) ── */
-body.en-molette #vue, body.en-molette #nav, body.en-molette #mini, body.en-molette .tete { display: none !important; }
+body.en-molette #vue, body.en-molette #mini { display: none !important; }
 .tete__molette { border: 0; background: none; color: var(--discret); width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
 .tete__molette svg { width: 22px; height: 22px; }
-.molette-app { position: fixed; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: calc(10px + env(safe-area-inset-top)) 16px calc(18px + env(safe-area-inset-bottom)); background: linear-gradient(170deg, var(--fond), var(--surface-2)); user-select: none; -webkit-user-select: none; }
+/* La molette se tient entre l'en-tête et les onglets, qui restent (maquette v2). */
+.molette-app { position: fixed; left: 0; right: 0; top: calc(var(--tete) + env(safe-area-inset-top)); bottom: calc(var(--nav) + env(safe-area-inset-bottom)); z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 8px 16px 14px; background: linear-gradient(170deg, var(--fond), var(--surface-2)); user-select: none; -webkit-user-select: none; }
 .mol-haut { width: 100%; max-width: 460px; display: flex; justify-content: space-between; align-items: center; min-height: 32px; }
 .mol-haut__droite { display: inline-flex; align-items: center; gap: 10px; }
 .mol-sharo { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; min-height: 36px; padding: 0 12px; background: var(--surface); color: var(--accent-lisible); font-weight: 650; font-size: 0.82rem; }
 .mol-sharo svg { width: 18px; height: 18px; }
 .tete__retour-molette { border: 0; border-radius: 999px; min-height: 32px; padding: 0 12px; background: var(--accent); color: var(--accent-texte); font-weight: 650; font-size: 0.82rem; white-space: nowrap; }
 .mol-classique { border: 0; background: none; color: var(--accent-lisible); font-weight: 650; font-size: 0.88rem; padding: 6px 0; min-height: 44px; }
-.mol-indicateur svg { width: 18px; height: 18px; color: var(--accent-lisible); }
+.mol-indicateur { position: absolute; left: 10px; display: inline-flex; }
+.mol-indicateur svg { width: 14px; height: 14px; color: var(--accent-lisible); }
 .mol-ecran { position: relative; width: 100%; max-width: 460px; flex: 1 1 auto; min-height: 220px; max-height: 46vh; border-radius: 18px; background: var(--fond); overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 0 0 1px var(--bord), 0 6px 20px rgb(0 0 0 / 0.08); }
 .mol-barre { display: flex; align-items: center; justify-content: center; position: relative; min-height: 34px; padding: 0 70px; border-bottom: 1px solid var(--bord); }
 .mol-titre { font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -305,7 +301,7 @@ body.en-molette #vue, body.en-molette #nav, body.en-molette #mini, body.en-molet
 .lecteur__rendre { display: block; width: 100%; min-height: 44px; margin-top: 12px; border: 0; border-radius: 999px; background: var(--surface); color: var(--accent-lisible); font-weight: 650; }
 /* Les feuilles du lecteur : « Écouter sur », « Sous-titres et langue ». */
 .voile { position: fixed; inset: 0; z-index: 8; background: rgb(0 0 0 / 0.38); }
-.feuille { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; max-height: 85vh; overflow-y: auto; background: var(--fond); border-radius: 18px 18px 0 0; padding: 4px 16px calc(18px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 30px rgb(0 0 0 / 0.2); }
+.feuille { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; max-height: 82vh; overflow-y: auto; background: var(--fond); border-radius: 18px 18px 0 0; padding: 4px 16px calc(18px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 30px rgb(0 0 0 / 0.2); }
 .feuille__poignee { display: block; margin: 0 auto 4px; width: 64px; height: 24px; border: 0; background: none; padding: 0; }
 .feuille__poignee::before { content: ''; display: block; width: 40px; height: 5px; margin: auto; border-radius: 3px; background: var(--discret); opacity: 0.5; }
 .feuille__titre { margin: 2px 0 6px; font-size: 1.06rem; }
@@ -411,17 +407,6 @@ a.bouton { text-decoration: none; display: inline-block; }
 /* Un lien dans un texte : une cible de 44 px de haut. */
 .carte a, .note a { display: inline-block; padding-block: 11px; }
 .plus { min-width: 44px; }
-/* Paysage sur un téléphone : le lecteur plein écran tient sans défiler. */
-@media (orientation: landscape) and (max-height: 500px) {
-  .lecteur.ouvert { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 24px; align-items: center; padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)); }
-  .lecteur__fermer, .lecteur__joue { grid-column: 1 / -1; margin-bottom: 0; }
-  .lecteur__video { width: min(56vw, 120vh); }
-  .lecteur__haut { padding: 0; }
-  .lecteur__image { width: min(60vh, 40vw); }
-  .lecteur__bas { max-width: none; width: 100%; }
-  .lecteur__bas .commandes { margin-block: 4px; }
-}
-
 /* Les hubs (§ 19.11) : une bannière sobre (l'image du hub quand il en a une), la pastille des nouveautés. */
 .hub-banniere { height: 96px; margin: 0 -16px 8px; background: linear-gradient(135deg, var(--accent) 0%, var(--surface-2) 100%); overflow: hidden; }
 .hub-banniere img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -430,3 +415,238 @@ a.bouton { text-decoration: none; display: inline-block; }
 .champ--petit { width: auto; min-width: 9em; flex: none; }
 /* Diagnostic de la connexion, montré quand le presse-papiers manque (page en clair). */
 .diagnostic { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--fond); border: 1px solid var(--bord); border-radius: var(--rayon); padding: 10px; margin: 8px 0 0; }
+
+/* ══ Maquette v2 du 1er déc. : une fonction, un endroit ; les icônes d'abord ══════════════════════════ */
+/* Les icônes au trait (un seul jeu) ; les parties `.p` sont pleines. */
+svg.ic { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+svg.ic .p { fill: currentColor; stroke: none; }
+.titre-section { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.titre-section > span { flex: 1; min-width: 0; }
+.titre-section__plus { min-height: 0; font-size: 0.88rem; white-space: nowrap; flex: none; }
+/* Le premier élément d'une rangée qui défile garde sa marge (l'aimantation ne le colle pas au bord). */
+.carrousel { scroll-padding-inline: 16px; }
+
+/* Les pastilles de filtre : une icône et un mot ; ♡ et ↓ en rond. */
+.puces--filtre { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 2px -16px 12px; padding: 0 16px; gap: 6px; }
+.puces--filtre::-webkit-scrollbar { display: none; }
+.puces--filtre .puce { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 0 12px; font-size: 0.82rem; font-weight: 600; color: var(--texte); }
+.puces--filtre .puce svg { width: 17px; height: 17px; }
+.puces--filtre .puce--ronde { width: 34px; padding: 0; justify-content: center; }
+.puces--filtre .puce[aria-selected="true"] { background: var(--texte); color: var(--fond); }
+
+/* Les tuiles : la pochette (ou la jaquette) porte le ▶ ; la toucher ouvre la page. */
+.tuile { cursor: pointer; }
+.tuile__cadre, .tuile__image-zone { position: relative; }
+.tuile__cadre .tuile__image, .tuile__image-zone .tuile__image { margin-bottom: 0; }
+.tuile b { margin-top: 6px; }
+.tuile__image--video { aspect-ratio: 16 / 9; }
+.tuile__vu { position: absolute; left: 6px; right: 6px; bottom: 5px; height: 3px; border-radius: 2px; background: rgb(255 255 255 / 0.4); overflow: hidden; }
+.tuile__vu i { display: block; height: 100%; background: var(--accent); }
+.lire-sur { position: absolute; right: 7px; bottom: 7px; width: 36px; height: 36px; border: 0; border-radius: 50%; padding: 0; background: rgb(255 255 255 / 0.94); color: #000; display: grid; place-items: center; box-shadow: 0 3px 10px rgb(0 0 0 / 0.3); }
+.lire-sur svg { width: 17px; height: 17px; margin-left: 2px; }
+.lire-sur:active { transform: scale(0.92); }
+.lire-sur--grand { right: auto; bottom: auto; left: 50%; top: 50%; width: 62px; height: 62px; transform: translate(-50%, -50%); }
+.lire-sur--grand:active { transform: translate(-50%, -50%) scale(0.92); }
+.lire-sur--grand svg { width: 28px; height: 28px; margin-left: 4px; }
+.melange-sur { position: absolute; left: 8px; bottom: 8px; width: 34px; height: 34px; border: 0; border-radius: 50%; padding: 0; background: rgb(0 0 0 / 0.5); color: #fff; display: grid; place-items: center; }
+.melange-sur svg { width: 17px; height: 17px; }
+.grille--video { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 600px) { .grille--video { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); } }
+.plus svg { width: 22px; height: 22px; }
+
+/* Accueil : Reprendre (le ▶ sur la jaquette, la barre d'avancée), et ce que fait le PC. */
+.reprise { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 16px; background: var(--surface); margin-bottom: 10px; }
+.reprise__image { position: relative; flex: none; }
+.reprise__vignette { display: block; width: 62px; height: 62px; border-radius: 9px; object-fit: cover; background: var(--surface-2); }
+.reprise__image .lire-sur { left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: 34px; height: 34px; }
+.reprise__textes { flex: 1; min-width: 0; }
+.reprise__textes b, .reprise__textes small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reprise__textes small { color: var(--discret); font-size: 0.8rem; margin-top: 2px; }
+.reprise__barre { display: block; height: 4px; border-radius: 2px; background: var(--surface-2); margin-top: 8px; overflow: hidden; }
+.reprise__barre i { display: block; height: 100%; background: var(--accent); }
+.pc-tache { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 20px; padding: 10px 12px; border: 0; border-radius: 14px; background: var(--surface); color: var(--texte); text-align: left; }
+.pc-tache svg { width: 22px; height: 22px; flex: none; color: var(--accent-lisible); }
+.pc-tache > svg:last-child { width: 16px; height: 16px; color: var(--discret); }
+.pc-tache span { flex: 1; min-width: 0; }
+.pc-tache b, .pc-tache small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-tache b { font-size: 0.88rem; }
+.pc-tache small { color: var(--discret); font-size: 0.78rem; }
+
+/* Pages album, artiste, film : la grande image porte ▶ (et ⤨). */
+.album-tete { flex-direction: row; align-items: flex-end; text-align: left; gap: 14px; }
+.album-tete__cadre, .artiste-tete__cadre { position: relative; flex: none; }
+.album-tete__image { width: min(42vw, 190px); }
+.album-tete__textes { min-width: 0; }
+.album-tete__titre { margin: 0 0 2px; font-size: 1.2rem; }
+.album-tete__artiste { text-align: left; min-height: 32px; }
+.album-tete__textes .discret { margin: 2px 0 0; font-size: 0.8rem; }
+.actions { justify-content: space-around; gap: 6px; margin: 16px 0 10px; }
+.action { min-width: 60px; font-size: 0.68rem; }
+.action__rond { width: 46px; height: 46px; }
+.fiche-tete { position: relative; margin: 8px 0 0; }
+.fiche-tete__image { display: block; width: 100%; aspect-ratio: 1; max-height: 52vh; border-radius: 14px; object-fit: cover; background: var(--surface-2); box-shadow: 0 10px 28px rgb(0 0 0 / 0.2); }
+.fiche-tete--video .fiche-tete__image { aspect-ratio: 16 / 9; }
+.fiche-tete__reprise { position: absolute; left: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 0.75rem; font-weight: 650; }
+.fiche-tete__reprise > i { display: block; width: 52px; height: 3px; border-radius: 2px; background: rgb(255 255 255 / 0.35); overflow: hidden; }
+.fiche-tete__reprise > i > i { display: block; height: 100%; background: var(--accent); }
+.fiche-titre h1 { margin: 12px 0 2px; font-size: 1.35rem; line-height: 1.2; }
+.fiche-titre .discret { margin: 0; }
+.resume { margin: 6px 0; color: var(--discret); font-size: 0.9rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.resume.ouvert { display: block; }
+.visages { display: grid; grid-auto-flow: column; grid-auto-columns: 74px; gap: 10px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 6px; scrollbar-width: none; }
+.visage { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; background: none; padding: 0; color: var(--texte); text-align: center; min-width: 0; }
+.visage__rond { width: 58px; height: 58px; border-radius: 50%; background: linear-gradient(135deg, var(--surface-2), var(--surface)); display: grid; place-items: center; font-weight: 750; color: var(--discret); margin-bottom: 4px; }
+.visage b, .visage small { display: block; width: 100%; font-size: 0.7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.visage b { font-weight: 600; }
+.visage small { color: var(--discret); }
+
+/* La feuille d'actions : l'élément, ses actions en icônes, puis les liens. */
+.menu-tete { display: flex; align-items: center; gap: 12px; padding: 0 4px 12px; border-bottom: 0.5px solid var(--bord); }
+.menu-tete__image { width: 52px; height: 52px; flex: none; border-radius: 9px; object-fit: cover; background: var(--surface-2); }
+.menu-tete span { min-width: 0; }
+.menu-tete b, .menu-tete small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-tete small { color: var(--discret); font-size: 0.8rem; }
+.menu-grille { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 4px; padding: 14px 0 6px; }
+.menu-grille .action { min-width: 0; }
+.menu-grille .action__rond { border-radius: 14px; width: 52px; height: 52px; }
+.menu-ligne { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 48px; border: 0; border-top: 0.5px solid var(--bord); background: none; color: var(--texte); text-align: left; padding: 0 4px; }
+.menu-ligne svg { width: 22px; height: 22px; color: var(--accent-lisible); flex: none; }
+/* Une feuille ouverte sur une page laisse voir les onglets, toujours là (le lecteur, lui, les couvre). */
+body:not(.lecteur-ouvert) .feuille { bottom: calc(var(--nav) + env(safe-area-inset-bottom)); padding-bottom: 14px; border-radius: 18px; }
+body:not(.lecteur-ouvert) .voile { bottom: calc(var(--nav) + env(safe-area-inset-bottom)); }
+.appareil__joue { color: var(--accent-lisible) !important; font-weight: 600 !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.appareil__stop { width: 36px; height: 36px; flex: none; border: 0; border-radius: 50%; background: var(--surface-2); color: var(--danger); display: grid; place-items: center; padding: 0; }
+.appareil__stop svg { width: 15px; height: 15px; }
+.tout-arreter { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 46px; margin: 8px 0 4px; border: 0; border-radius: 12px; background: var(--surface); color: var(--danger); font-weight: 700; }
+.tout-arreter svg { width: 16px; height: 16px; }
+
+/* Le mini-lecteur : ce qui joue, et où ; le bouton Appareils pour choisir l'endroit. */
+.mini__ou { display: flex; align-items: center; gap: 4px; font-size: 0.74rem; font-weight: 650; color: var(--accent-lisible); overflow: hidden; white-space: nowrap; }
+.mini__ou svg { width: 14px; height: 14px; flex: none; }
+.mini__ou span { overflow: hidden; text-overflow: ellipsis; }
+.mini__bouton svg { width: 24px; height: 24px; }
+.mini--vide .mini__textes b { color: var(--discret); font-weight: 500; }
+
+/* Le lecteur : en haut « Joue sur » ; la scène ; en bas les commandes et quatre outils — sans défiler. */
+.lecteur__barre { display: flex; align-items: center; gap: 8px; flex: none; }
+.lecteur__rond { width: 40px; height: 40px; flex: none; border: 0; border-radius: 50%; background: none; color: var(--texte); display: grid; place-items: center; padding: 0; }
+.lecteur__rond svg { width: 26px; height: 26px; }
+.joue-sur { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--surface); color: var(--accent-lisible); font-weight: 650; font-size: 0.8rem; }
+.joue-sur__icone svg { width: 17px; height: 17px; display: block; }
+.joue-sur__texte { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lecteur__scene { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 14px 0; }
+.lecteur__scene .lecteur__image { width: min(100%, 380px, 44vh); height: auto; aspect-ratio: 1; }
+@media (orientation: landscape) and (max-height: 500px) { .lecteur__scene .lecteur__image { width: min(100%, 62vh); } }
+.lecteur__scene[data-vue="file"], .lecteur__scene[data-vue="paroles"], .lecteur__scene[data-vue="infos"] { align-items: stretch; }
+.lecteur__scene[data-vue="infos"] { flex-direction: column; gap: 10px; }
+.lecteur__scene[data-vue="infos"] .lecteur__video { flex: none; }
+.lecteur__video { max-height: 100%; }
+.scene-liste { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -20px; padding: 0 20px; -webkit-mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 22px), transparent); }
+.lecteur__bas { flex: none; width: 100%; max-width: 440px; margin: 0 auto; }
+.lecteur__titres { min-width: 0; }
+.lecteur__titre { font-size: 1.2rem; }
+.lecteur__artiste { font-size: 1.05rem; min-height: 26px; }
+.lecteur .curseur { margin-top: 4px; }
+.lecteur .commandes { margin: 6px 0 4px; }
+.commande--petite svg { width: 24px; height: 24px; }
+.volume__note { text-align: center; margin: 2px 0; font-size: 0.75rem; }
+.lecteur__info { text-align: center; margin: 2px 0; }
+.lecteur__outils { display: flex; justify-content: space-around; margin: 8px 0 0; }
+.lecteur__outil { min-width: 0; flex: 1; gap: 3px; font-size: 0.68rem; font-weight: 600; }
+.lecteur__outil span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lecteur__outil svg { width: 25px; height: 25px; }
+.lecteur__saut { position: absolute; top: 50%; width: 52px; height: 52px; margin-top: -26px; border-radius: 50%; background: rgb(255 255 255 / 0.18); color: #fff; display: grid; place-items: center; font-size: 0.75rem; font-weight: 800; opacity: 0; pointer-events: none; }
+.lecteur__saut--g { left: 14%; }
+.lecteur__saut--d { right: 14%; }
+.lecteur__saut.vu { animation: saut 0.6s ease-out; }
+@keyframes saut { from { opacity: 1; transform: scale(0.9); } to { opacity: 0; transform: scale(1.15); } }
+
+/* La file d'attente : déjà joués (grisés), en cours, à suivre ; glisser pour retirer, ≡ pour déplacer. */
+.file__tete { display: flex; align-items: center; justify-content: space-between; padding: 6px 0 2px; }
+.file__tete .lien { min-height: 36px; }
+.file__groupe { margin: 10px 0 4px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--discret); }
+.file { list-style: none; margin: 0; padding: 0; background: none; }
+.file__ligne { position: relative; overflow: hidden; border-bottom: 0.5px solid var(--bord); }
+.file__ligne .ligne { position: relative; z-index: 1; width: 100%; background: var(--fond); touch-action: pan-y; min-height: 50px; padding: 6px 2px; transition: transform 0.15s; }
+.file__ligne--passe .ligne > * { opacity: 0.45; }
+.file__ligne .ligne[aria-current="true"] { font-weight: 650; }
+.file__num { width: 24px; flex: none; text-align: right; color: var(--discret); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+.file__poignee { margin-left: auto; width: 36px; height: 36px; flex: none; display: grid; place-items: center; color: var(--discret); touch-action: none; cursor: grab; }
+.file__poignee svg { width: 20px; height: 20px; }
+.file__fond { opacity: 0; position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-right: 16px; background: var(--surface-2); color: var(--danger); font-size: 0.78rem; font-weight: 700; }
+.file__fond svg { width: 16px; height: 16px; }
+.file__ligne--glisse .file__fond { opacity: 1; }
+.file__ligne--retire .file__fond { background: var(--danger); color: #fff; }
+.file__ligne--tenue { z-index: 3; box-shadow: 0 8px 20px rgb(0 0 0 / 0.25); }
+.file__ligne--tenue .ligne { transition: none; }
+
+/* Les paroles : la ligne en cours en clair, les autres en retrait ; un toucher y va. */
+.paroles { text-align: left; }
+.paroles__ligne { display: block; width: 100%; border: 0; background: none; padding: 6px 0; text-align: left; color: var(--discret); font-size: 1.15rem; font-weight: 700; line-height: 1.3; opacity: 0.6; transition: opacity 0.25s, color 0.25s; }
+.paroles__ligne[aria-current="true"] { color: var(--texte); opacity: 1; }
+.paroles__texte { white-space: pre-line; font-size: 1rem; line-height: 1.5; }
+.paroles__rien { text-align: center; margin-top: 30%; }
+
+/* Réglages : trois groupes courts, une icône de couleur par ligne. */
+.groupe-reglages { background: var(--surface); border-radius: 14px; overflow: hidden; margin-bottom: 14px; }
+.groupe-reglages:empty { display: none; }
+.reglage { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 0 12px; border: 0; background: none; color: var(--texte); text-align: left; }
+.reglage + .reglage { border-top: 0.5px solid var(--bord); }
+.reglage__ic { width: 30px; height: 30px; flex: none; border-radius: 8px; display: grid; place-items: center; background: var(--c, var(--accent)); color: #fff; }
+.reglage__ic svg { width: 18px; height: 18px; }
+.reglage__texte { flex: 1; min-width: 0; }
+.reglage__texte b { display: block; font-weight: 500; }
+.reglage__texte small { display: block; color: var(--discret); font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reglage > svg { width: 16px; height: 16px; color: var(--discret); flex: none; }
+.segment { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-2); flex: none; }
+.segment button { border: 0; background: none; border-radius: 7px; padding: 5px 10px; font-size: 0.75rem; font-weight: 600; color: var(--texte); }
+.segment button[aria-checked="true"] { background: var(--fond); box-shadow: 0 1px 3px rgb(0 0 0 / 0.15); }
+
+/* Rechercher : le meilleur résultat d'abord, avec son ▶. */
+.meilleur { display: flex; align-items: center; gap: 14px; padding: 12px; margin: 4px 0 8px; border-radius: 16px; background: var(--surface); cursor: pointer; }
+.meilleur__image { width: 64px; height: 64px; flex: none; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, var(--accent), #7c3aed); color: #fff; font-size: 1.6rem; font-weight: 800; }
+.meilleur__textes { flex: 1; min-width: 0; }
+.meilleur__textes b { display: block; font-size: 1.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meilleur__textes small { color: var(--discret); }
+.meilleur__lire { width: 46px; height: 46px; flex: none; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-texte); display: grid; place-items: center; padding: 0; }
+.meilleur__lire svg { width: 22px; height: 22px; margin-left: 3px; }
+
+/* Téléphone tourné : le lecteur tient sur un écran ; un film sur le téléphone prend tout l'écran, les commandes
+   viennent au toucher (trois secondes). */
+@media (orientation: landscape) and (max-height: 500px) {
+  .lecteur.ouvert { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 24px; padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)); }
+  .lecteur__barre { grid-column: 1 / -1; }
+  .lecteur__scene { padding: 6px 0; }
+  .lecteur__bas { align-self: center; }
+  .lecteur .commandes { margin: 0; }
+  body.video-ici .lecteur.ouvert { display: block; padding: 0; background: #000; }
+  body.video-ici .lecteur__scene { position: absolute; inset: 0; padding: 0; }
+  body.video-ici .lecteur__video { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; border-radius: 0; box-shadow: none; }
+  body.video-ici .lecteur__barre, body.video-ici .lecteur__bas { position: absolute; left: 0; right: 0; z-index: 2; padding: 10px calc(16px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left)); color: #fff; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
+  body.video-ici .lecteur__barre { top: 0; background: linear-gradient(rgb(0 0 0 / 0.65), transparent); }
+  body.video-ici .lecteur__bas { bottom: 0; max-width: none; background: linear-gradient(transparent, rgb(0 0 0 / 0.75)); }
+  body.video-ici .lecteur.commandes-vues .lecteur__barre, body.video-ici .lecteur.commandes-vues .lecteur__bas { opacity: 1; pointer-events: auto; }
+  body.video-ici .lecteur__bas .volume, body.video-ici .lecteur__bas .volume__note { display: none; }
+  body.video-ici .lecteur__rond, body.video-ici .lecteur__artiste, body.video-ici .lecteur__outil { color: #fff; }
+}
+
+/* Tablette ou grand écran : les onglets en rail à gauche, le lecteur ouvert en colonne à droite. */
+@media (min-width: 900px) and (min-height: 560px) {
+  .nav { top: 0; bottom: 0; right: auto; width: 84px; flex-direction: column; justify-content: flex-start; padding: calc(70px + env(safe-area-inset-top)) 0 0; border-top: 0; border-right: 0.5px solid var(--bord); }
+  .nav button { flex: none; min-height: 68px; }
+  .tete, main { margin-left: 84px; }
+  .fiche { left: 84px; bottom: 0; }
+  .mini { left: 92px; bottom: 10px; }
+  body.colonne .tete, body.colonne main { margin-right: 360px; }
+  body.colonne .fiche { right: 360px; }
+  body.colonne #mini { display: none !important; }
+  body.colonne .lecteur { left: auto; width: 360px; transform: none; border-left: 0.5px solid var(--bord); z-index: 4; padding-left: 18px; padding-right: 18px; }
+  body.colonne .lecteur__barre > .lecteur__rond:first-child { visibility: hidden; }
+  body:not(.lecteur-ouvert) .feuille, body:not(.lecteur-ouvert) .voile { bottom: 0; }
+  .feuille { left: 50%; right: auto; width: min(560px, 92vw); transform: translateX(-50%); }
+  .molette-app { left: 84px; bottom: 0; }
+  body.colonne .molette-app { right: 360px; }
+  .etat { left: calc(50% + 42px); }
+  body.avec-mini main { padding-bottom: calc(var(--mini) + 32px); }
+  body.colonne main { padding-bottom: 32px; }
+}
