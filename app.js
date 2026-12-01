@@ -772,33 +772,63 @@ function codecsDe(o) {
   return trouve('mp4a') >= 0 ? v + ', mp4a.40.2' : v
 }
 /**
- * Lit le film `id` en morceaux dans `media`, à partir de `position`. Garde ~30 s d'avance, oublie ce qui est loin
+ * Lit le film `id` en morceaux dans `media`, à partir de `position`. Garde ~45 s d'avance, oublie ce qui est loin
  * derrière (la mémoire du téléphone), suit les sauts. `signaler(message)` : une erreur à montrer.
+ *
+ * Fluide par n'importe quelle liaison (retour du 1er déc. : « ça rame » en 4G) : la qualité s'adapte au temps
+ * que met chaque morceau à venir (`source` → `haute` 1080p 5 Mbit/s → `moyenne` 720p 2,5 → `basse` 480p 1,2) ;
+ * hors de la maison, on part de `moyenne`. Le morceau suivant se demande pendant qu'on place le précédent, et
+ * le PC prépare d'avance les deux d'après.
  */
+const QUALITES = ['basse', 'moyenne', 'haute', 'source']
 async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
-  const d = await api('/api/v1/video/' + encodeURIComponent(id), { methode: 'POST', corps: { audio: audio || 0 } })
+  const chemin = window.EntubePorte ? await window.EntubePorte.chemin().catch(() => null) : 'maison'
+  let qualite = chemin === 'distance' ? 'moyenne' : 'source'
+  const d = await api('/api/v1/video/' + encodeURIComponent(id), { methode: 'POST', corps: { audio: audio || 0, qualite } })
   const ms = new MSE()
   // ManagedMediaSource (iPhone) le demande ; AirPlay ne saurait de toute façon pas lire ces morceaux.
   media.disableRemotePlayback = true
   media.dataset.morceaux = '1'
   media.src = URL.createObjectURL(ms)
   await new Promise((ok) => ms.addEventListener('sourceopen', ok, { once: true }))
+  const CIBLE = 45
+  let rapides = 0
+  // Le premier morceau d'une série (départ, saut) attend que le PC démarre : il ne compte pas pour la qualité.
+  let premier = true
   const charger = async (n) => {
-    const r = await fetch(d.base + n + '?t=' + encodeURIComponent(d.t), { cache: 'no-store' })
+    const q = qualite
+    const t0 = performance.now()
+    const r = await fetch(d.base + n + '?t=' + encodeURIComponent(d.t) + '&q=' + q, { cache: 'no-store' })
     if (!r.ok) throw new Error(T('ici.morceauEchec'))
-    return new Uint8Array(await r.arrayBuffer())
+    const o = new Uint8Array(await r.arrayBuffer())
+    const marge = (d.segment * 1000) / Math.max(1, performance.now() - t0)
+    if (premier) premier = false
+    else if (q === qualite) {
+      const k = QUALITES.indexOf(qualite)
+      if (marge < 1.4 && k > 0) { qualite = QUALITES[k - 1]; rapides = 0; etat(T('ici.qualiteBaisse'), true) }
+      else if (marge > 3.5) { if (++rapides >= 4 && k < QUALITES.length - 1) { qualite = QUALITES[k + 1]; rapides = 0 } }
+      else rapides = 0
+    }
+    return o
   }
   let suivant = Math.max(0, Math.min(d.morceaux - 1, Math.floor((position || 0) / d.segment)))
   etat(T('ici.chargement'), true)
-  const premier = await charger(suivant)
-  const type = 'video/mp4; codecs="' + codecsDe(premier) + '"'
+  const premierMorceau = await charger(suivant)
+  let type = 'video/mp4; codecs="' + codecsDe(premierMorceau) + '"'
   if (MSE.isTypeSupported && !MSE.isTypeSupported(type)) throw new Error(T('fiche.formatIci'))
   const sb = ms.addSourceBuffer(type)
   sb.mode = 'segments'
   ms.duration = d.duree
   const attendreSb = () => new Promise((ok) => (sb.updating ? sb.addEventListener('updateend', ok, { once: true }) : ok()))
-  const ajouter = async (o) => { await attendreSb(); sb.appendBuffer(o); await attendreSb() }
-  await ajouter(premier)
+  const ajouter = async (o) => {
+    await attendreSb()
+    // Une autre qualité peut changer le profil de l'image : le lecteur en est prévenu.
+    const t = 'video/mp4; codecs="' + codecsDe(o) + '"'
+    if (t !== type && sb.changeType) { try { sb.changeType(t); type = t } catch (e) { /* même famille : ignoré */ } }
+    sb.appendBuffer(o)
+    await attendreSb()
+  }
+  await ajouter(premierMorceau)
   etat(T('connecte'), true)
   suivant++
   if (position > 0) media.currentTime = position
@@ -813,19 +843,24 @@ async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
     if (enCours || ms.readyState === 'closed') return
     enCours = true
     const g = generation
+    let attente = null
     try {
-      while (g === generation && avance() < 30 && suivant < d.morceaux) {
-        const o = await charger(suivant)
+      while (g === generation && avance() < CIBLE && suivant < d.morceaux) {
+        const o = await (attente || charger(suivant))
+        attente = null
         if (g !== generation) break
+        suivant++
+        // Le suivant se demande déjà, pendant qu'on place celui-ci.
+        if (suivant < d.morceaux && avance() + d.segment < CIBLE) attente = charger(suivant)
         if (media.currentTime > 60) { await attendreSb(); sb.remove(0, media.currentTime - 45); await attendreSb() }
         await ajouter(o)
-        suivant++
       }
       if (g === generation && suivant >= d.morceaux && ms.readyState === 'open') { await attendreSb(); ms.endOfStream() }
     } catch (e) {
       signaler(e.message)
     } finally {
       enCours = false
+      if (attente) attente.catch(() => null)
       // Un saut pendant le chargement : on repart de la nouvelle place.
       if (g !== generation) setTimeout(pomper, 0)
     }
@@ -834,6 +869,7 @@ async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
   media.addEventListener('seeking', () => {
     if (avance() > 0) return
     generation++
+    premier = true
     suivant = Math.max(0, Math.floor(media.currentTime / d.segment))
     setTimeout(pomper, 0)
   }, { signal })
@@ -1781,14 +1817,14 @@ function envoyerVolume() {
  * réglage. Seulement pour un média de la même origine ou en mémoire (sinon Web Audio rendrait un silence).
  */
 let audioCtx = null
-const gainPossible = (m) => !!m && (!volumeFixe || (!!(window.AudioContext || window.webkitAudioContext) && (String(m.currentSrc || m.src).startsWith('blob:') || new URL(m.currentSrc || m.src || '/', location.href).origin === location.origin)))
+// Sur iPhone, plus de Web Audio (retour du 1er déc.) : iOS le suspend en arrière-plan (la musique accrochait)
+// et le coupe avec le bouton silencieux. Le volume s'y règle avec les boutons du téléphone ; ailleurs, `media.volume`.
+const gainPossible = (m) => !!m && !volumeFixe
 function reglerVolumeIci(v) {
   ici.volume = v
   const m = ici.media
   if (!m) return
-  if (!volumeFixe) { m.volume = v / 100; return }
-  // Hors d'un geste, seulement si le circuit existe déjà (il ne se crée que sur un geste : `preparerGain`).
-  if (m._gain) m._gain.gain.value = v / 100
+  if (!volumeFixe) m.volume = v / 100
 }
 /**
  * Le circuit Web Audio du lecteur de ce téléphone (iPhone), créé et réveillé sur un geste seulement : iOS laisse
@@ -1796,6 +1832,7 @@ function reglerVolumeIci(v) {
  */
 function preparerGain() {
   const m = ici.media
+  // Plus de Web Audio sur iPhone (voir `gainPossible`) : rien à préparer.
   if (!m || !volumeFixe || !gainPossible(m)) return
   try {
     if (!audioCtx) {
@@ -2556,6 +2593,8 @@ function molTourner(sens) {
 }
 /** Le volume de l'endroit qui joue : ici (le gain), ou le PC / l'ampli (au plus quatre envois par seconde). */
 function molVolume(sens) {
+  // Sur iPhone, quand il joue ici : les boutons du téléphone (iOS ne laisse pas une page régler le son).
+  if (ici.media && volumeFixe) return molBulle(T('ici.volumeTelephone'))
   const v = etatAffiche()
   const base = MOL.volume ?? Math.round((v && v.volume) ?? 100)
   MOL.volume = Math.max(0, Math.min(100, base + sens * 4))
