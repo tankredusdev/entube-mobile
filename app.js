@@ -785,6 +785,8 @@ async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
   const chemin = window.EntubePorte ? await window.EntubePorte.chemin().catch(() => null) : 'maison'
   let qualite = chemin === 'distance' ? 'moyenne' : 'source'
   const d = await api('/api/v1/video/' + encodeURIComponent(id), { methode: 'POST', corps: { audio: audio || 0, qualite } })
+  const abandonnee = () => signal && signal.aborted
+  if (abandonnee()) return d
   const ms = new MSE()
   // ManagedMediaSource (iPhone) le demande ; AirPlay ne saurait de toute façon pas lire ces morceaux.
   media.disableRemotePlayback = true
@@ -814,6 +816,7 @@ async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
   let suivant = Math.max(0, Math.min(d.morceaux - 1, Math.floor((position || 0) / d.segment)))
   etat(T('ici.chargement'), true)
   const premierMorceau = await charger(suivant)
+  if (abandonnee()) return d
   let type = 'video/mp4; codecs="' + codecsDe(premierMorceau) + '"'
   if (MSE.isTypeSupported && !MSE.isTypeSupported(type)) throw new Error(T('fiche.formatIci'))
   const sb = ms.addSourceBuffer(type)
@@ -840,7 +843,7 @@ async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
     return 0
   }
   async function pomper() {
-    if (enCours || ms.readyState === 'closed') return
+    if (enCours || ms.readyState === 'closed' || abandonnee()) return
     enCours = true
     const g = generation
     let attente = null
@@ -848,7 +851,7 @@ async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
       while (g === generation && avance() < CIBLE && suivant < d.morceaux) {
         const o = await (attente || charger(suivant))
         attente = null
-        if (g !== generation) break
+        if (g !== generation || abandonnee()) break
         suivant++
         // Le suivant se demande déjà, pendant qu'on place celui-ci.
         if (suivant < d.morceaux && avance() + d.segment < CIBLE) attente = charger(suivant)
@@ -1471,10 +1474,19 @@ function deverrouillerLecteurs() {
   }
 }
 
+/**
+ * Le numéro de la dernière lecture demandée sur ce téléphone. Une lecture plus ancienne (une musique encore en
+ * train de venir en 4G, quand on a lancé un film entre-temps — retour du 1er déc. : « la vidéo se lance puis
+ * d'un coup la musique ») s'abandonne dès qu'elle voit qu'elle n'est plus la dernière.
+ */
+let lectureNumero = 0
+
 /** Passe la lecture sur ce téléphone : ce morceau (ou un autre de la file), à cette position. */
 async function passerIci(id, position, rang, fileDonnee, options = {}) {
   // Encore dans le geste qui a lancé la lecture : les lecteurs s'ouvrent (iPhone).
   deverrouillerLecteurs()
+  const numero = ++lectureNumero
+  const depassee = () => numero !== lectureNumero
   const file = fileDonnee || (lecteur && lecteur.file) || ici.file || []
   // On a choisi ce téléphone : le PC se tait tout de suite, sans attendre que le téléphone ait chargé (avant, le
   // PC continuait tant que le chargement durait, et pour de bon si le téléphone échouait).
@@ -1482,6 +1494,7 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
   try {
     // Déjà sur le téléphone (§ 19.9) : la copie locale, sans réseau.
     const local = await fichierHorsLigne(id)
+    if (depassee()) return
     const meta = local ? HL.liste.find((e) => e.id === id) : null
     if (!local && window.EntubePorte) etat(T('ici.chargement'), true)
     // Un film que le navigateur ne lit pas tel quel (MKV…) : refusé ici, il se lira en morceaux.
@@ -1493,8 +1506,10 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
         if (MSE && /format/i.test(x.message) && (!item_ || item_.genre !== 'audio')) { refuse = true; return { genre: 'video', url: null, soustitres: [] } }
         throw x
       })
+    if (depassee()) return
     const video = m.genre === 'video'
     const url = refuse ? null : await adresseMedia(m)
+    if (depassee()) return
     // Une autre langue que la première : seule la lecture en morceaux sait choisir la piste de son.
     const morceaux = !local && (enMorceaux(video, url, refuse) || (video && MSE && options.audio > 0 && capacites && capacites.modules.streaming))
     if (!morceaux && m.trop && !(navigator.serviceWorker && navigator.serviceWorker.controller)) throw new Error(T('ici.tropGros'))
@@ -1575,6 +1590,7 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
       L.iciLecteur.replaceChildren(media)
       L.iciLecteur.hidden = false
       const d = await lireEnMorceaux(media, id, position, (msg) => { ici.info = msg; majLecteur() }, options.audio || 0, ab.signal)
+      if (depassee()) return
       m.pistes = d.pistes || m.pistes
       poserSousTitres(media, m.pistes, d.soustitres)
     } else media.src = url
@@ -1649,6 +1665,7 @@ function sauterIci(sens) {
 
 /** Quitte la sortie « Ce téléphone » ; `versPc` : le PC reprend ce morceau à la même position. */
 function quitterIci(versPc, sansSignal) {
+  lectureNumero++
   if (!ici.media) return
   const position = Math.floor(ici.media.currentTime || 0)
   // Rendu au PC : la reprise est là-bas désormais ; sinon, gardée ici.
