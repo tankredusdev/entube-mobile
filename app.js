@@ -149,6 +149,7 @@ const ICONES = {
   recul: 'M11 18V6l-8.5 6zm9 0V6l-8.5 6z',
   avance: 'M4 18l8.5-6L4 6zm9 0l8.5-6L13 6z',
   droite: 'M9 6l6 6-6 6',
+  stop: 'M6 6h12v12H6z',
   partager: 'M12 3l4 4h-3v7h-2V7H8zM5 10h3v2H6v8h12v-8h-2v-2h3v12H5z',
   telecharger: 'M11 3h2v9l3-3 1.4 1.4L12 15.8 6.6 10.4 8 9l3 3zM5 18h14v2H5z',
   coeur: 'M12 21l-1.5-1.3C5.4 15.1 2 12.1 2 8.4 2 5.4 4.4 3 7.4 3c1.7 0 3.4.8 4.6 2.1C13.2 3.8 14.9 3 16.6 3 19.6 3 22 5.4 22 8.4c0 3.7-3.4 6.7-8.5 11.3z',
@@ -330,7 +331,7 @@ async function ouvrirFlux() {
       attente = 2000
       etat(T('connecte'), true)
       // Revenu de veille : le PC (ou un autre téléphone) a peut-être repris la main entre-temps.
-      if (ici.media) api('/api/v1/ici').then(mainAilleurs).catch(() => null)
+      api('/api/v1/ici').then((d) => { proprioIci = d || { appareil: null }; if (ici.media) mainAilleurs(d); majEnCours() }).catch(() => null)
       // Par la page publiée (§ 19.3) : « À la maison » ou « À distance », d'après le chemin pris.
       if (window.EntubePorte) window.EntubePorte.chemin().then((c) => { if (c && source) etat(T('porte.' + c), true) })
     })
@@ -347,7 +348,15 @@ async function ouvrirFlux() {
     })
     source.addEventListener('droits', () => rafraichirCapacites())
     // Une seule lecture à la fois : la main est passée au PC ou à un autre téléphone.
-    source.addEventListener('ici', (ev) => { let d = null; try { d = JSON.parse(ev.data) } catch (e) { d = null } if (d) mainAilleurs(d) })
+    source.addEventListener('ici', (ev) => { let d = null; try { d = JSON.parse(ev.data) } catch (e) { d = null } if (d) { proprioIci = d; mainAilleurs(d); majEnCours() } })
+    // Tout arrêté depuis un téléphone : celui-ci aussi s'arrête.
+    source.addEventListener('arret', (ev) => {
+      let d = null
+      try { d = JSON.parse(ev.data) } catch (e) { d = null }
+      proprioIci = { appareil: null }
+      if (ici.media) { quitterIci(false, true); ici.info = T('ici.arretePar', { nom: (d && d.par) || '' }); etat(ici.info, true); majLecteur() }
+      majEnCours()
+    })
     source.addEventListener('reglages', () => appliquerApparence(true))
     source.addEventListener('error', reprendre)
   } catch (e) {
@@ -637,7 +646,7 @@ function modeHorsConnexion() {
 // ── Les onglets ───────────────────────────────────────────────────────
 async function vueEcouter() {
   const vue = $('#vue')
-  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.ecouter') }), invitationIos(), el('div', { id: 'reprise' }))
+  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.ecouter') }), invitationIos(), carteEnCours(), el('div', { id: 'reprise' }))
   majReprise(true)
   if (!capacites.modules.bibliotheque) return
   const raccourcis = el('div')
@@ -1695,6 +1704,66 @@ function signalerIci(etatIci, id) {
  * La main est ailleurs (le PC, ou un autre téléphone) : ce téléphone s'arrête et garde sa position. `d.appareil`
  * nul : le PC ; sinon l'appareil qui joue.
  */
+/** Le téléphone qui joue en ce moment, d'après le PC (`appareil` nul : aucun). */
+let proprioIci = { appareil: null }
+/**
+ * Ce qui joue en ce moment, partout : le PC (ou l'ampli qu'il diffuse), un autre téléphone, ce téléphone ; avec
+ * de quoi l'arrêter (demande du 1er déc. : voir l'activité, et l'arrêter si besoin).
+ */
+function activitesLecture() {
+  const l = []
+  const tel = surTelephone()
+  const moi = capacites && capacites.appareil && capacites.appareil.id
+  if (tel) l.push({ ou: T('ici.ceTelephone'), icone: 'telephone', titre: ici.titre, pause: ici.media.paused, arreter: () => quitterIci(false) })
+  if (lecteur && lecteur.id && lecteur.titre && !lecteur.enPause && capacites && capacites.modules.lecteur) {
+    const dif = lecteur.diffusion
+    l.push({ ou: dif ? dif.nom : T('lecture.cePc'), detail: dif ? T('molette.parLePc') : '', icone: dif ? 'appareil' : 'ecouter', titre: lecteur.titre, arreter: () => arreterPartout('pc') })
+  }
+  if (proprioIci && proprioIci.appareil && proprioIci.appareil !== moi) {
+    const c = proprioIci.id && connus.get(proprioIci.id)
+    l.push({ ou: proprioIci.nom || '—', icone: 'telephone', titre: (c && c.titre) || '', idTitre: proprioIci.id, arreter: () => arreterPartout('telephones') })
+  }
+  return l
+}
+/** Arrêter sur le PC (`pc`), le téléphone qui joue (`telephones`), ou tout (`tout`). */
+function arreterPartout(cible) {
+  if (cible !== 'pc' && ici.media) quitterIci(false, true)
+  api('/api/v1/arreter', { methode: 'POST', corps: { cible } }).catch((x) => etat(x.message, false))
+  etat(T(cible === 'tout' ? 'encours.toutArrete' : 'encours.arrete'), true)
+  setTimeout(majEnCours, 600)
+}
+/** L'encart « En cours » de l'accueil (et de la molette) : redessiné à chaque changement d'état. */
+function carteEnCours() {
+  const c = el('div', { class: 'carte en-cours', id: 'enCours', hidden: true })
+  setTimeout(majEnCours, 0)
+  return c
+}
+let enCoursSignature = ''
+function majEnCours() {
+  const l = activitesLecture()
+  // Redessiné seulement quand ce qui joue change (un toucher sur ⏹ n'est pas perdu en route).
+  const sig = JSON.stringify(l.map((a) => [a.ou, a.titre, a.detail, a.idTitre]))
+  const c = $('#enCours')
+  if (sig === enCoursSignature && (!c || c.dataset.sig === sig)) return
+  enCoursSignature = sig
+  if (c) {
+    c.dataset.sig = sig
+    c.hidden = !l.length
+    if (l.length) {
+      c.replaceChildren(
+        el('div', { class: 'en-cours__tete' }, el('b', { texte: T('encours.titre') }),
+          el('button', { class: 'bouton bouton--alerte en-cours__tout', onclick: () => arreterPartout('tout') }, icone('stop'), T('encours.toutArreter'))),
+        el('ul', { class: 'en-cours__liste' }, l.map((a) => {
+          const titre = el('small', { texte: a.titre || '' })
+          if (!a.titre && a.idTitre) infosDe(a.idTitre).then((e) => { if (e) titre.textContent = e.titre || '' })
+          return el('li', {}, icone(a.icone), el('span', {}, el('b', { texte: a.ou + (a.detail ? ' · ' + a.detail : '') }), titre),
+            el('button', { class: 'en-cours__stop', 'aria-label': T('encours.arreter') + ' : ' + a.ou, onclick: a.arreter }, icone('stop')))
+        })))
+    }
+  }
+  if (typeof molMaj === 'function' && MOL.el && !MOL.el.hidden && molNoeud() && molNoeud().type === 'encours') molDessiner()
+}
+
 function mainAilleurs(d) {
   const moi = capacites && capacites.appareil && capacites.appareil.id
   // Un lecteur qui n'a pas encore vraiment joué n'a pas pris la main : il n'a rien à rendre (sinon, une
@@ -1812,7 +1881,8 @@ function construireLecteur() {
       L.volumeNote,
       // « Écouter sur » s'ouvre par le bandeau du haut, et par lui seul (retour du 1er déc. : « pourquoi une
       // double fonction ? »).
-      el('div', { class: 'lecteur__outils' }, L.fileBouton),
+      el('div', { class: 'lecteur__outils' }, L.fileBouton,
+        el('button', { class: 'lecteur__outil', onclick: () => arreterPartout('tout') }, icone('stop'), el('span', { texte: T('encours.toutArreter') }))),
       // Les infos d'un film, tout en bas (retour du 1er déc. : la page plus simple, les infos en bas).
       L.file, L.iciInfo, L.infosFilm),
     L.voile, L.feuille)
@@ -2021,6 +2091,7 @@ function majLecteur() {
   majFile(false)
   majSessionMedia(tel ? v : null)
   molMaj()
+  majEnCours()
 }
 
 /**
@@ -2317,6 +2388,7 @@ async function molLignes(n) {
     garder = false
     l = [
       { texte: T('molette.lecture'), ouvre: { type: 'lecture' } },
+      { texte: T('encours.titre'), ouvre: { type: 'encours', titre: T('encours.titre') } },
       m.bibliotheque && { texte: T('raccourcis.recents'), ouvre: { type: 'recents' } },
       m.bibliotheque && { texte: T('raccourcis.favoris'), ouvre: { type: 'favoris' } },
       m.bibliotheque && { texte: T('molette.musique'), ouvre: { type: 'musique' } },
@@ -2361,6 +2433,12 @@ async function molLignes(n) {
   } else if (n.type === 'sorties') {
     garder = false
     l = molSorties().map((s) => ({ texte: s.nom, petit: s.detail || '', coche: s.actif, action: () => { s.faire(); molRevenir(); molBulle(T('lecture.joueSur', { ou: s.nom })) } }))
+  } else if (n.type === 'encours') {
+    garder = false
+    const a = activitesLecture()
+    l = a.map((x) => ({ texte: x.ou + (x.titre ? ' — ' + x.titre : ''), petit: T('encours.arreter'), action: () => { x.arreter(); molBulle(T('encours.arrete')) } }))
+    l.push({ texte: T('encours.toutArreter'), action: () => { arreterPartout('tout'); molBulle(T('encours.toutArrete')) } })
+    if (!a.length) l.unshift({ texte: T('encours.rien'), action: () => null })
   } else if (n.type === 'file') {
     garder = false
     const tel = surTelephone()
