@@ -1697,7 +1697,7 @@ function quitterIci(versPc, sansSignal) {
 function signalerIci(etatIci, id) {
   if (!capacites || !capacites.modules.streaming) return
   // Ce téléphone a pris la main : seulement alors la perdre a un sens (voir `mainAilleurs`).
-  if (etatIci === 'joue') ici.annonce = true
+  if (etatIci === 'joue') { ici.annonce = true; ici.annonceA = Date.now() }
   api('/api/v1/ici', { methode: 'POST', corps: { etat: etatIci, id: id || '' } }).catch(() => null)
 }
 /**
@@ -1770,6 +1770,10 @@ function mainAilleurs(d) {
   // Un lecteur qui n'a pas encore vraiment joué n'a pas pris la main : il n'a rien à rendre (sinon, une
   // reconnexion entre son chargement et son départ l'arrêterait à tort).
   if (!ici.media || !ici.annonce || !d || d.appareil === moi) return
+  // Le PC reprend la main juste après que ce téléphone l'a prise, alors qu'il joue : un film du PC qui finissait
+  // de démarrer s'est relancé de lui-même (retour du 1er déc. : « l'app mobile reste bloquée sur la lecture sur
+  // PC »). Ce téléphone redit qu'il joue : le PC se remet en pause.
+  if (!d.appareil && !ici.media.paused && Date.now() - (ici.annonceA || 0) < 5000) { signalerIci('joue', ici.id); return }
   quitterIci(false, true)
   ici.info = d.appareil ? T('ici.passeeSur', { nom: d.nom || '' }) : T('ici.passeeSurPc')
   etat(ici.info, true)
