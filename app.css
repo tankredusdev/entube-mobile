@@ -179,6 +179,14 @@ p { margin: 8px 0; }
 .lecteur__fermer { display: block; margin: 0 auto 6px; width: 64px; height: 28px; border: 0; background: none; color: var(--discret); }
 .lecteur__fermer svg { width: 28px; height: 28px; }
 .lecteur__haut { display: flex; justify-content: center; padding: 8px 0 22px; }
+/* Les actions d'un album : des icônes dans des ronds, leur nom court dessous. */
+.actions { display: flex; justify-content: center; gap: 24px; margin: 6px 0 18px; }
+.action { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 76px; border: 0; background: none; padding: 0; color: var(--accent-lisible); font-size: 0.72rem; font-weight: 600; }
+.action__rond { width: 50px; height: 50px; border-radius: 50%; background: var(--surface); display: grid; place-items: center; }
+.action__rond svg { width: 22px; height: 22px; }
+.action[aria-pressed="true"] .action__rond { background: var(--accent); color: var(--accent-texte); }
+.action[disabled] { opacity: 0.5; }
+.action:active .action__rond { transform: scale(0.94); }
 /* Le bandeau « Joue sur » (maquette du 30 nov.) : où ça joue, et qui fait le travail. */
 .lecteur__joue { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 420px; margin: 0 auto 4px; padding: 8px 12px; border: 0; border-radius: 12px; background: var(--surface); color: var(--texte); text-align: left; }
 .lecteur__joue-icone svg { width: 20px; height: 20px; display: block; color: var(--accent-lisible); }

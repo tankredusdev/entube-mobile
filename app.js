@@ -148,7 +148,10 @@ const ICONES = {
   plein: 'M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z',
   recul: 'M11 18V6l-8.5 6zm9 0V6l-8.5 6z',
   avance: 'M4 18l8.5-6L4 6zm9 0l8.5-6L13 6z',
-  droite: 'M9 6l6 6-6 6'
+  droite: 'M9 6l6 6-6 6',
+  partager: 'M12 3l4 4h-3v7h-2V7H8zM5 10h3v2H6v8h12v-8h-2v-2h3v12H5z',
+  telecharger: 'M11 3h2v9l3-3 1.4 1.4L12 15.8 6.6 10.4 8 9l3 3zM5 18h14v2H5z',
+  synchro: 'M12 4a8 8 0 0 1 7.7 6h-2.1A6 6 0 0 0 7.8 7.8L10 10H4V4l2.4 2.4A8 8 0 0 1 12 4zm-7.7 10h2.1a6 6 0 0 0 9.8 2.2L14 14h6v6l-2.4-2.4A8 8 0 0 1 4.3 14z'
 }
 const icone = (n) => {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -1226,12 +1229,7 @@ async function rendreAlbum(c, artiste, nom) {
       el('button', { class: 'lien album-tete__artiste', onclick: () => ouvrirArtiste(artiste), texte: artiste }),
       el('p', { class: 'discret', texte: [titres[0] && titres[0].annee, T('album.duree', { n: titres.length, duree: duree(total) })].filter(Boolean).join(' · ') })),
     boutonsLecture(ids),
-    boutonPartager({ genre: 'album', artiste, album: nom }),
-    capacites.modules.streaming
-      ? el('p', { class: 'rangee' },
-        el('button', { class: 'bouton', onclick: async (ev) => { const b = ev.currentTarget; if (!(await demanderIci(titres.map((x) => ({ ...x, album: x.album || nom }))))) return; b.disabled = true; b.textContent = T('horsLigne.lance') }, texte: T('horsLigne.telechargerAlbum') }),
-        boutonGarder(artiste, nom, titres))
-      : null,
+    actionsAlbum(artiste, nom, titres),
     el('ol', { class: 'pistes' }, titres.map((x, i) => el('li', {}, el('button', { class: 'piste', 'data-id': x.id, onclick: () => (capacites.modules.lecteur || jouerIci() ? lire(ids, x.id) : ouvrirFiche(x.id)) },
       el('span', { class: 'piste__num', texte: (plusieursDisques && x.disque ? x.disque + '-' : '') + (x.piste || i + 1) }),
       el('span', { class: 'piste__titre' }, el('b', { texte: x.titre || '—' }), x.artiste && x.artiste !== artiste ? el('small', { texte: x.artiste }) : null),
@@ -1240,10 +1238,30 @@ async function rendreAlbum(c, artiste, nom) {
   majEnLecture()
 }
 
+/** Une action d'album : une icône dans un rond, son nom court dessous ; `long` : le nom complet (lecteur d'écran). */
+function action(icon, court, long, onclick) {
+  const b = el('button', { class: 'action', 'aria-label': long, onclick }, el('span', { class: 'action__rond' }, icone(icon)), el('span', { class: 'action__nom', texte: court }))
+  return b
+}
+/** Les actions d'un album, en une rangée d'icônes : Partager, Télécharger, Garder à jour. */
+function actionsAlbum(artiste, nom, titres) {
+  const l = []
+  if (capacites.modules.partages) l.push(action('partager', T('album.partager'), T('sharo.partager'), () => ouvrirPage((p) => rendrePartagerSharo(p, { genre: 'album', artiste, album: nom }))))
+  if (capacites.modules.streaming) {
+    l.push(action('telecharger', T('album.telecharger'), T('horsLigne.telechargerAlbum'), async (ev) => {
+      const b = ev.currentTarget
+      if (!(await demanderIci(titres.map((x) => ({ ...x, album: x.album || nom }))))) return
+      b.disabled = true
+      etat(T('horsLigne.lance'), true)
+    }))
+    l.push(boutonGarder(artiste, nom, titres))
+  }
+  return l.length ? el('div', { class: 'actions' }, l) : null
+}
 /** « Garder cet album à jour sur ce téléphone » : ses titres maintenant, les nouveaux ensuite. */
 function boutonGarder(artiste, album, titres) {
-  const b = el('button', { class: 'bouton bouton--doux' })
-  const maj = () => { const oui = estGarde(artiste, album); b.textContent = T(oui ? 'garder.arreter' : 'garder.commencer'); b.setAttribute('aria-pressed', String(oui)) }
+  const b = action('synchro', '', '', null)
+  const maj = () => { const oui = estGarde(artiste, album); b.querySelector('.action__nom').textContent = T(oui ? 'album.garde' : 'album.garder'); b.setAttribute('aria-label', T(oui ? 'garder.arreter' : 'garder.commencer')); b.setAttribute('aria-pressed', String(oui)) }
   b.addEventListener('click', async () => {
     if (estGarde(artiste, album)) await arreterGarde(artiste, album)
     else if (await demanderIci(titres.map((x) => ({ ...x, album: x.album || album })))) ecrireLocal(GARDES_CLE, [...gardes(), { artiste, album }])
@@ -1455,7 +1473,8 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
     L.iciLecteur.replaceChildren(media)
     L.iciLecteur.hidden = !video
     // Le volume choisi dans l'app vaut aussi pour le morceau suivant.
-    if ((ici.volume ?? 100) < 100) reglerVolumeIci(ici.volume)
+    if ((ici.volume ?? 100) < 100 && volumeFixe && navigator.userActivation && navigator.userActivation.isActive) preparerGain()
+    else if ((ici.volume ?? 100) < 100) reglerVolumeIci(ici.volume)
     media.play().catch(() => { ici.info = T('ici.toucherLire'); majLecteur() })
     majLecteur()
   } catch (x) {
@@ -1612,6 +1631,8 @@ function construireLecteur() {
   L.repetition = el('button', { class: 'commande commande--petite', 'aria-label': T('lecture.repetition'), onclick: () => commande({ action: 'repetition' }) }, icone('repetition'))
   L.volume = el('input', { type: 'range', min: '0', max: '100', value: '50', class: 'curseur', 'aria-label': T('lecture.volume') })
   L.volume.addEventListener('pointerdown', () => { tenu = 'volume' })
+  // Le geste qui autorise le son Web Audio sur iPhone : le doigt levé, ou la valeur posée.
+  for (const ev of ['touchend', 'pointerup', 'change']) L.volume.addEventListener(ev, () => { if (ici.media) { ici.volume = Number(L.volume.value); preparerGain() } })
   // Pendant qu'on glisse : au plus quatre envois par seconde ; au lâcher, la valeur finale.
   L.volume.addEventListener('input', () => {
     if (minuterieVolume) return
@@ -1690,16 +1711,29 @@ function reglerVolumeIci(v) {
   const m = ici.media
   if (!m) return
   if (!volumeFixe) { m.volume = v / 100; return }
-  if (!gainPossible(m)) return
+  // Hors d'un geste, seulement si le circuit existe déjà (il ne se crée que sur un geste : `preparerGain`).
+  if (m._gain) m._gain.gain.value = v / 100
+}
+/**
+ * Le circuit Web Audio du lecteur de ce téléphone (iPhone), créé et réveillé sur un geste seulement : iOS laisse
+ * en pause un `AudioContext` né hors d'un geste (essai réel du 1er déc. : la barre de volume ne faisait rien).
+ */
+function preparerGain() {
+  const m = ici.media
+  if (!m || !volumeFixe || !gainPossible(m)) return
   try {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)()
+      // Interrompu (appel, autre son) : repris dès que possible tant que la lecture continue.
+      audioCtx.addEventListener('statechange', () => { if (audioCtx.state !== 'running' && ici.media && !ici.media.paused) audioCtx.resume().catch(() => null) })
+    }
     if (!m._gain) {
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)()
       const source = audioCtx.createMediaElementSource(m)
       m._gain = audioCtx.createGain()
       source.connect(m._gain).connect(audioCtx.destination)
     }
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => null)
-    m._gain.gain.value = v / 100
+    if (audioCtx.state !== 'running') audioCtx.resume().catch(() => null)
+    m._gain.gain.value = (ici.volume ?? 100) / 100
   } catch (e) { /* le téléphone garde son volume */ }
 }
 const basculer = () => {
