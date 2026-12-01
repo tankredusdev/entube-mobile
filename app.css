@@ -185,6 +185,10 @@ body.en-molette #vue, body.en-molette #nav, body.en-molette #mini, body.en-molet
 .tete__molette svg { width: 22px; height: 22px; }
 .molette-app { position: fixed; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: calc(10px + env(safe-area-inset-top)) 16px calc(18px + env(safe-area-inset-bottom)); background: linear-gradient(170deg, var(--fond), var(--surface-2)); user-select: none; -webkit-user-select: none; }
 .mol-haut { width: 100%; max-width: 460px; display: flex; justify-content: space-between; align-items: center; min-height: 32px; }
+.mol-haut__droite { display: inline-flex; align-items: center; gap: 10px; }
+.mol-sharo { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; min-height: 36px; padding: 0 12px; background: var(--surface); color: var(--accent-lisible); font-weight: 650; font-size: 0.82rem; }
+.mol-sharo svg { width: 18px; height: 18px; }
+.tete__retour-molette { border: 0; border-radius: 999px; min-height: 32px; padding: 0 12px; background: var(--accent); color: var(--accent-texte); font-weight: 650; font-size: 0.82rem; white-space: nowrap; }
 .mol-classique { border: 0; background: none; color: var(--accent-lisible); font-weight: 650; font-size: 0.88rem; padding: 6px 0; min-height: 44px; }
 .mol-indicateur svg { width: 18px; height: 18px; color: var(--accent-lisible); }
 .mol-ecran { position: relative; width: 100%; max-width: 460px; flex: 1 1 auto; min-height: 220px; max-height: 46vh; border-radius: 18px; background: var(--fond); overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 0 0 1px var(--bord), 0 6px 20px rgb(0 0 0 / 0.08); }

@@ -2172,13 +2172,18 @@ const MOL = { pile: [], sel: [], lignes: [], cache: new Map(), choix: null, el: 
 const MOL_RANG = 40 // la hauteur d'une ligne de l'écran, en pixels
 const navigationMolette = () => prefs.navigation === 'molette'
 function choisirNavigation(n) {
+  MOL.detour = false
   prefs.navigation = n
   garderPrefs()
   appliquerNavigation()
 }
 /** Classique ou Molette, d'après la préférence : la molette passe devant, les onglets et le mini-lecteur s'effacent. */
 function appliquerNavigation() {
-  const oui = navigationMolette() && !!capacites
+  // Un détour par la navigation normale (Sharo, Hubs, Rechercher, Réglages) : la molette reste le choix retenu.
+  if (!navigationMolette()) MOL.detour = false
+  const oui = navigationMolette() && !!capacites && !MOL.detour
+  const retour = $('#retourMolette')
+  if (retour) retour.hidden = !(navigationMolette() && MOL.detour)
   document.body.classList.toggle('en-molette', oui)
   if (oui) {
     if (!MOL.el) construireMolette()
@@ -2187,7 +2192,23 @@ function appliquerNavigation() {
     molDessiner()
   } else if (MOL.el) MOL.el.hidden = true
   const b = $('#navMolette')
-  if (b) b.setAttribute('aria-pressed', String(oui))
+  if (b) { b.setAttribute('aria-pressed', String(oui)); b.hidden = navigationMolette() && !!MOL.detour }
+}
+
+/**
+ * Depuis la molette, une page de la navigation normale (demande du 1er déc. : « pouvoir aller sur Sharo en mode
+ * normal et revenir en mode iPod ») : la page s'ouvre, « ‹ Molette » en haut ramène à la molette, là où on était.
+ */
+function molDetour(vue, onglet) {
+  MOL.detour = true
+  if (onglet) sharoOnglet = onglet
+  appliquerNavigation()
+  afficher(vue)
+}
+function molRetour() {
+  MOL.detour = false
+  fermerPages()
+  appliquerNavigation()
 }
 
 function construireMolette() {
@@ -2207,7 +2228,9 @@ function construireMolette() {
   MOL.el = el('div', { class: 'molette-app', id: 'moletteApp' },
     el('div', { class: 'mol-haut' },
       el('button', { class: 'mol-classique', onclick: () => choisirNavigation('classique') }, '‹ ', T('molette.classique')),
-      MOL.indicateur),
+      el('span', { class: 'mol-haut__droite' },
+        capacites.modules.sharo ? el('button', { class: 'mol-sharo', 'aria-label': T('nav.sharo'), onclick: () => molDetour('sharo', capacites.modules.sharoLire || capacites.modules.partages ? 'amis' : 'hubs') }, icone('sharo'), el('span', { texte: T('nav.sharo') })) : null,
+        MOL.indicateur)),
     el('div', { class: 'mol-ecran' }, el('div', { class: 'mol-barre' }, MOL.titre, MOL.ou), MOL.corps, MOL.choixEl, MOL.bulle),
     MOL.roue)
   document.body.append(MOL.el)
@@ -2237,8 +2260,10 @@ async function molLignes(n) {
       HL.liste.length && { texte: T('biblio.horsLigne'), ouvre: { type: 'horsLigne', titre: T('biblio.horsLigne') } },
       (m.lecteur || m.streaming) && { texte: T('molette.ecouterSur'), ouvre: { type: 'sorties' } },
       (m.lecteur || surTelephone()) && { texte: T('lecture.file'), ouvre: { type: 'file', titre: T('lecture.file') } },
-      m.bibliotheque && { texte: T('nav.rechercher'), action: () => { choisirNavigation('classique'); afficher('rechercher') } },
-      { texte: T('nav.reglages'), action: () => { choisirNavigation('classique'); afficher('reglages') } },
+      m.sharo && (m.sharoLire || m.partages) && { texte: T('nav.sharo'), action: () => molDetour('sharo', 'amis') },
+      m.hubs && { texte: T('sharo.onglet.hubs'), action: () => molDetour('sharo', 'hubs') },
+      m.bibliotheque && { texte: T('nav.rechercher'), action: () => molDetour('rechercher') },
+      { texte: T('nav.reglages'), action: () => molDetour('reglages') },
       { texte: T('molette.classique'), action: () => choisirNavigation('classique') }].filter(Boolean)
   } else if (n.type === 'musique') {
     l = [
@@ -3130,6 +3155,7 @@ function construireNav() {
   for (const v of vues) nav.append(el('button', { 'data-vue': v, 'aria-current': v === vueCourante ? 'page' : 'false', onclick: () => afficher(v) }, icone(v), el('span', { texte: T('nav.' + v) })))
   nav.hidden = false
   if (!$('#sortie')) $('#etat').before(el('button', { id: 'sortie', class: 'sortie', hidden: true, onclick: ouvrirSorties }))
+  if (!$('#retourMolette')) $('#sortie').before(el('button', { id: 'retourMolette', class: 'tete__retour-molette', hidden: true, onclick: molRetour }, '‹ ', T('molette.retour')))
   if (!$('#navMolette')) $('#sortie').before(el('button', { id: 'navMolette', class: 'tete__molette', 'aria-label': T('molette.passer'), 'aria-pressed': 'false', onclick: () => choisirNavigation('molette') }, icone('molette')))
   majBoutonSortie()
   return vues
