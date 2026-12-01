@@ -179,6 +179,65 @@ p { margin: 8px 0; }
 .lecteur__fermer { display: block; margin: 0 auto 6px; width: 64px; height: 28px; border: 0; background: none; color: var(--discret); }
 .lecteur__fermer svg { width: 28px; height: 28px; }
 .lecteur__haut { display: flex; justify-content: center; padding: 8px 0 22px; }
+/* ── La navigation « Molette » (maquette du 1er déc.) ── */
+body.en-molette #vue, body.en-molette #nav, body.en-molette #mini, body.en-molette .tete { display: none !important; }
+.tete__molette { border: 0; background: none; color: var(--discret); width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
+.tete__molette svg { width: 22px; height: 22px; }
+.molette-app { position: fixed; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: calc(10px + env(safe-area-inset-top)) 16px calc(18px + env(safe-area-inset-bottom)); background: linear-gradient(170deg, var(--fond), var(--surface-2)); user-select: none; -webkit-user-select: none; }
+.mol-haut { width: 100%; max-width: 460px; display: flex; justify-content: space-between; align-items: center; min-height: 32px; }
+.mol-classique { border: 0; background: none; color: var(--accent-lisible); font-weight: 650; font-size: 0.88rem; padding: 6px 0; min-height: 44px; }
+.mol-indicateur svg { width: 18px; height: 18px; color: var(--accent-lisible); }
+.mol-ecran { position: relative; width: 100%; max-width: 460px; flex: 1 1 auto; min-height: 220px; max-height: 46vh; border-radius: 18px; background: var(--fond); overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 0 0 1px var(--bord), 0 6px 20px rgb(0 0 0 / 0.08); }
+.mol-barre { display: flex; align-items: center; justify-content: center; position: relative; min-height: 34px; padding: 0 70px; border-bottom: 1px solid var(--bord); }
+.mol-titre { font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mol-ou { position: absolute; right: 10px; display: inline-flex; align-items: center; gap: 4px; font-size: 0.7rem; font-weight: 650; color: var(--accent-lisible); max-width: 64px; overflow: hidden; white-space: nowrap; }
+.mol-ou svg { width: 13px; height: 13px; flex: none; }
+.mol-corps { position: relative; flex: 1; overflow: hidden; }
+.mol-attente { margin: 16px; color: var(--discret); font-size: 0.85rem; text-align: center; }
+.mol-liste { list-style: none; margin: 0; padding: 0; }
+.mol-ligne { position: relative; height: 40px; overflow: hidden; touch-action: pan-y; }
+.mol-ligne:not(.glisse) .mol-fond { visibility: hidden; }
+.mol-fond { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 14px; font-size: 0.72rem; font-weight: 700; color: #fff; }
+.mol-fond--pc { background: #2563eb; }
+.mol-fond--ici { background: #16a34a; justify-content: flex-end; }
+.mol-contenu { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: var(--fond); transition: transform 0.18s; }
+.mol-texte { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.94rem; }
+.mol-contenu small { color: var(--discret); font-size: 0.72rem; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mol-contenu svg { width: 16px; height: 16px; flex: none; }
+.mol-chevron { font-weight: 700; opacity: 0.5; }
+.mol-ligne[aria-selected="true"] .mol-contenu { background: linear-gradient(180deg, #ff4f8b, var(--accent)); color: #fff; }
+.mol-ligne[aria-selected="true"] .mol-contenu small { color: rgb(255 255 255 / 0.85); }
+.mol-ascenseur { position: absolute; right: 2px; width: 4px; border-radius: 2px; background: rgb(127 127 127 / 0.45); }
+.mol-lecture { display: grid; grid-template-columns: 34% 1fr; gap: 10px 12px; align-items: center; padding: 12px 14px; }
+.mol-pochette { width: 100%; aspect-ratio: 1; border-radius: 8px; object-fit: cover; background: var(--surface-2); box-shadow: 0 6px 14px rgb(0 0 0 / 0.22); }
+.mol-lecture__textes { min-width: 0; }
+.mol-lecture__textes b { display: block; font-size: 0.98rem; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.mol-lecture__textes span { display: block; font-size: 0.8rem; color: var(--discret); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mol-lecture__textes .mol-joue { color: var(--accent-lisible); font-weight: 600; margin-top: 6px; white-space: normal; }
+.mol-progression { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--surface-2); position: relative; }
+.mol-progression i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--accent); }
+.mol-temps { grid-column: 1 / -1; display: flex; justify-content: space-between; font-size: 0.7rem; color: var(--discret); margin-top: -4px; }
+.mol-volume { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 0.7rem; color: var(--discret); }
+.mol-volume svg { width: 16px; height: 16px; flex: none; }
+.mol-volume .mol-progression { flex: 1; }
+.mol-volume .mol-progression i { background: var(--texte); }
+.mol-choix { position: absolute; inset: 34px 0 0; background: var(--fond); overflow: hidden; }
+.mol-choix p { margin: 8px 14px 4px; font-size: 0.72rem; color: var(--discret); }
+.mol-bulle { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); max-width: 90%; background: rgb(0 0 0 / 0.78); color: #fff; font-size: 0.75rem; font-weight: 600; padding: 7px 12px; border-radius: 999px; opacity: 0; transition: opacity 0.2s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.mol-bulle.vue { opacity: 1; }
+.mol-roue { position: relative; flex: none; width: min(74vw, 290px, 38vh); aspect-ratio: 1; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 1px var(--bord), 0 10px 24px rgb(0 0 0 / 0.12); touch-action: none; }
+.mol-roue.tourne { background: var(--surface-2); }
+.mol-repere { position: absolute; display: flex; align-items: center; justify-content: center; gap: 1px; color: var(--discret); font-size: 0.72rem; font-weight: 800; letter-spacing: 0.06em; pointer-events: none; }
+.mol-repere svg { width: 18px; height: 18px; }
+.mol-repere--lire svg { width: 14px; height: 14px; }
+.mol-repere--menu { top: 7%; left: 50%; transform: translateX(-50%); }
+.mol-repere--prec { left: 7%; top: 50%; transform: translateY(-50%); }
+.mol-repere--suiv { right: 7%; top: 50%; transform: translateY(-50%); }
+.mol-repere--lire { bottom: 7%; left: 50%; transform: translateX(-50%); }
+.mol-centre { position: absolute; left: 50%; top: 50%; width: 38%; aspect-ratio: 1; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--fond); box-shadow: 0 0 0 1px var(--bord), 0 3px 8px rgb(0 0 0 / 0.12); display: grid; place-items: center; touch-action: none; }
+.mol-centre::after { content: ''; width: 0; height: 0; border-radius: 50%; background: rgb(225 29 99 / 0.2); transition: width 0.5s linear, height 0.5s linear; }
+.mol-centre.maintien::after { width: 100%; height: 100%; }
+.mol-centre.appui { transform: translate(-50%, -50%) scale(0.95); }
 /* Les actions d'un album : des icônes dans des ronds, leur nom court dessous. */
 .actions { display: flex; justify-content: center; gap: 24px; margin: 6px 0 18px; }
 .action { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 76px; border: 0; background: none; padding: 0; color: var(--accent-lisible); font-size: 0.72rem; font-weight: 600; }

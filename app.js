@@ -34,7 +34,7 @@ let derniereSynchro = 0
 // ── Préférences de ce téléphone (06_PROPOSITIONS : données mobiles et stockage) ──
 // Gardées sur le téléphone seulement : ce sont ses données et sa place.
 const PREFS_CLE = 'entube.prefs'
-const PREFS_DEFAUT = { wifiSeul: true, limite: 0, enCharge: false, alertes: false, sortie: 'pc' }
+const PREFS_DEFAUT = { wifiSeul: true, limite: 0, enCharge: false, alertes: false, sortie: 'pc', navigation: 'classique' }
 const prefs = (() => { try { return { ...PREFS_DEFAUT, ...JSON.parse(localStorage.getItem(PREFS_CLE) || '{}') } } catch (e) { return { ...PREFS_DEFAUT } } })()
 const garderPrefs = () => { try { localStorage.setItem(PREFS_CLE, JSON.stringify(prefs)) } catch (e) { /* gardé pour cette visite */ } }
 const lireLocal = (cle, defaut) => { try { return JSON.parse(localStorage.getItem(cle) || 'null') ?? defaut } catch (e) { return defaut } }
@@ -152,6 +152,7 @@ const ICONES = {
   partager: 'M12 3l4 4h-3v7h-2V7H8zM5 10h3v2H6v8h12v-8h-2v-2h3v12H5z',
   telecharger: 'M11 3h2v9l3-3 1.4 1.4L12 15.8 6.6 10.4 8 9l3 3zM5 18h14v2H5z',
   coeur: 'M12 21l-1.5-1.3C5.4 15.1 2 12.1 2 8.4 2 5.4 4.4 3 7.4 3c1.7 0 3.4.8 4.6 2.1C13.2 3.8 14.9 3 16.6 3 19.6 3 22 5.4 22 8.4c0 3.7-3.4 6.7-8.5 11.3z',
+  molette: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 6a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
   crayon: 'M3 17.2V21h3.8l11-11-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z',
   synchro: 'M12 4a8 8 0 0 1 7.7 6h-2.1A6 6 0 0 0 7.8 7.8L10 10H4V4l2.4 2.4A8 8 0 0 1 12 4zm-7.7 10h2.1a6 6 0 0 0 9.8 2.2L14 14h6v6l-2.4-2.4A8 8 0 0 1 4.3 14z'
 }
@@ -940,6 +941,7 @@ function vueReglages() {
   $('#vue').replaceChildren(
     el('h1', { class: 'titre-page', texte: T('nav.reglages') }),
     el('div', { class: 'carte' }, el('b', { texte: a.nom }), el('p', { class: 'discret', texte: T('reglages.droits', { droits }) }), oublier),
+    carteNavigation(),
     carteConnexion(),
     carteDonnees(),
     carteDisponibilite(),
@@ -1106,6 +1108,13 @@ function carteHttps() {
     el('ol', {}, el('li', {}, el('a', { href: capacites.https.certificat, texte: T('https.etape1') })),
       el('li', {}, el('a', { href: capacites.https.url + '#j=' + jeton, texte: T('https.etape2') }))),
     el('p', { class: 'discret', texte: T('https.installer') }))
+}
+
+/** Réglages ▸ Navigation : Classique (les onglets) ou Molette (à la manière d'un baladeur). */
+function carteNavigation() {
+  const choix = (n) => el('button', { class: 'appareil', 'aria-current': (prefs.navigation || 'classique') === n ? 'true' : null, onclick: () => { choisirNavigation(n); vueReglages() } },
+    icone(n === 'molette' ? 'molette' : 'bibliotheque'), el('span', {}, T('navigation.' + n), el('small', { texte: T('navigation.' + n + 'Detail') })), (prefs.navigation || 'classique') === n ? icone('coche') : null)
+  return el('div', { class: 'carte' }, el('b', { texte: T('navigation.titre') }), el('div', { class: 'liste-choix' }, choix('classique'), choix('molette')))
 }
 
 // ── L'application installée (§ 19.2) ──
@@ -1888,6 +1897,7 @@ function majLecteur() {
   if (feuilleType === 'appareils') majAppareils()
   majFile(false)
   majSessionMedia(tel ? v : null)
+  molMaj()
 }
 
 /**
@@ -2060,6 +2070,460 @@ async function chercherAppareils(bouton, dans) {
   commande({ action: 'chercherAppareils' })
   // Le PC cherche une dizaine de secondes ; la liste se redessine quand son état arrive.
   setTimeout(() => { bouton.disabled = false; bouton.lastChild.textContent = T('lecture.chercherAppareils'); majAppareils(dans) }, 12000)
+}
+
+// ── La navigation « Molette » (maquette du 1er déc.) ──────────────────────
+// Un autre visage d'EnTube Mobile, à la manière d'un baladeur à molette : un écran de listes, une molette qu'on
+// fait tourner du doigt (un cran tous les 24°), un bouton au centre. Classique ou Molette se choisit et se
+// retient (Réglages, le bouton du haut, « ‹ Classique »). Mêmes données, mêmes règles : une seule lecture à
+// la fois, le PC d'abord pour un ampli de la maison.
+//   - tourner : parcourir ; sur « En lecture » : le volume de l'endroit qui joue ;
+//   - centre : ouvrir, ou lire là où joue déjà EnTube ; sur « En lecture » : lecture / pause ;
+//   - centre maintenu (½ s) ou ligne maintenue : « Lire sur… » (Ce PC, Ce téléphone, un appareil du PC,
+//     Ajouter à la file, Fiche) ; sur « En lecture » : « Écouter sur » ;
+//   - glisser une ligne : vers la droite → sur le PC, vers la gauche → sur ce téléphone ;
+//   - MENU (haut de la molette) : revenir ; ⏮ ⏭ : précédent / suivant ; bas : lecture / pause.
+const MOL = { pile: [], sel: [], lignes: [], cache: new Map(), choix: null, el: null, volume: null, minuterieVolume: null, generation: 0 }
+const MOL_RANG = 40 // la hauteur d'une ligne de l'écran, en pixels
+const navigationMolette = () => prefs.navigation === 'molette'
+function choisirNavigation(n) {
+  prefs.navigation = n
+  garderPrefs()
+  appliquerNavigation()
+}
+/** Classique ou Molette, d'après la préférence : la molette passe devant, les onglets et le mini-lecteur s'effacent. */
+function appliquerNavigation() {
+  const oui = navigationMolette() && !!capacites
+  document.body.classList.toggle('en-molette', oui)
+  if (oui) {
+    if (!MOL.el) construireMolette()
+    MOL.el.hidden = false
+    if (!MOL.pile.length) { MOL.pile = [{ type: 'racine' }]; MOL.sel = [0] }
+    molDessiner()
+  } else if (MOL.el) MOL.el.hidden = true
+  const b = $('#navMolette')
+  if (b) b.setAttribute('aria-pressed', String(oui))
+}
+
+function construireMolette() {
+  const reperes = [
+    el('span', { class: 'mol-repere mol-repere--menu', texte: 'MENU' }),
+    el('span', { class: 'mol-repere mol-repere--prec' }, icone('precedent')),
+    el('span', { class: 'mol-repere mol-repere--suiv' }, icone('suivant')),
+    el('span', { class: 'mol-repere mol-repere--lire' }, icone('lecture'), icone('pause'))]
+  MOL.titre = el('b', { class: 'mol-titre' })
+  MOL.ou = el('span', { class: 'mol-ou' })
+  MOL.indicateur = el('span', { class: 'mol-indicateur' })
+  MOL.corps = el('div', { class: 'mol-corps' })
+  MOL.choixEl = el('div', { class: 'mol-choix', hidden: true })
+  MOL.bulle = el('div', { class: 'mol-bulle', role: 'status' })
+  MOL.centre = el('button', { class: 'mol-centre', 'aria-label': T('molette.centre') })
+  MOL.roue = el('div', { class: 'mol-roue', role: 'group', 'aria-label': T('molette.roue') }, ...reperes, MOL.centre)
+  MOL.el = el('div', { class: 'molette-app', id: 'moletteApp' },
+    el('div', { class: 'mol-haut' },
+      el('button', { class: 'mol-classique', onclick: () => choisirNavigation('classique') }, '‹ ', T('molette.classique')),
+      MOL.indicateur),
+    el('div', { class: 'mol-ecran' }, el('div', { class: 'mol-barre' }, MOL.titre, MOL.ou), MOL.corps, MOL.choixEl, MOL.bulle),
+    MOL.roue)
+  document.body.append(MOL.el)
+  brancherRoue()
+}
+
+/** Le menu ouvert, et ses lignes (lues au PC au besoin, gardées pour les rayons qui changent peu). */
+const molNoeud = () => MOL.pile[MOL.pile.length - 1]
+const molTitre = (n) => n.titre || T('molette.' + n.type)
+async function molLignes(n) {
+  const cle = JSON.stringify(n)
+  if (MOL.cache.has(cle)) return MOL.cache.get(cle)
+  const m = capacites.modules
+  const titres = (l, petit) => { connaitre(l); const ids = l.map((x) => x.id); return l.map((x) => ({ texte: x.titre || '—', petit: petit ? petit(x) : '', lire: { ids, id: x.id }, id: x.id })) }
+  let l = []
+  let garder = true
+  if (n.type === 'racine') {
+    garder = false
+    l = [
+      { texte: T('molette.lecture'), ouvre: { type: 'lecture' } },
+      m.bibliotheque && { texte: T('raccourcis.recents'), ouvre: { type: 'recents' } },
+      m.bibliotheque && { texte: T('raccourcis.favoris'), ouvre: { type: 'favoris' } },
+      m.bibliotheque && { texte: T('molette.musique'), ouvre: { type: 'musique' } },
+      m.bibliotheque && { texte: T('biblio.videos'), ouvre: { type: 'titres', genre: 'video', titre: T('biblio.videos') } },
+      HL.liste.length && { texte: T('biblio.horsLigne'), ouvre: { type: 'horsLigne', titre: T('biblio.horsLigne') } },
+      (m.lecteur || m.streaming) && { texte: T('molette.ecouterSur'), ouvre: { type: 'sorties' } },
+      (m.lecteur || surTelephone()) && { texte: T('lecture.file'), ouvre: { type: 'file', titre: T('lecture.file') } },
+      m.bibliotheque && { texte: T('nav.rechercher'), action: () => { choisirNavigation('classique'); afficher('rechercher') } },
+      { texte: T('nav.reglages'), action: () => { choisirNavigation('classique'); afficher('reglages') } },
+      { texte: T('molette.classique'), action: () => choisirNavigation('classique') }].filter(Boolean)
+  } else if (n.type === 'musique') {
+    l = [
+      { texte: T('biblio.artistes'), ouvre: { type: 'artistes', titre: T('biblio.artistes') } },
+      { texte: T('biblio.albums'), ouvre: { type: 'albums', titre: T('biblio.albums') } },
+      { texte: T('biblio.titres'), ouvre: { type: 'titres', genre: 'audio', titre: T('biblio.titres') } },
+      { texte: T('album.aleatoire'), action: () => molAleatoire() }]
+  } else if (n.type === 'artistes') {
+    l = (await api('/api/v1/artistes')).map((a) => ({ texte: a.nom, petit: String(a.albums || ''), ouvre: { type: 'artiste', nom: a.nom, titre: a.nom } }))
+  } else if (n.type === 'artiste') {
+    l = (await api('/api/v1/albums?artiste=' + encodeURIComponent(n.nom))).map((a) => ({ texte: a.album, petit: a.annee ? String(a.annee) : '', ouvre: { type: 'album', artiste: a.artiste, nom: a.album, titre: a.album } }))
+  } else if (n.type === 'albums') {
+    l = (await api('/api/v1/albums')).map((a) => ({ texte: a.album, petit: a.artiste, ouvre: { type: 'album', artiste: a.artiste, nom: a.album, titre: a.album } }))
+  } else if (n.type === 'album') {
+    l = titres(await api('/api/v1/album?artiste=' + encodeURIComponent(n.artiste) + '&nom=' + encodeURIComponent(n.nom)), (x) => duree(x.duree))
+  } else if (n.type === 'titres') {
+    // Par pages de la bibliothèque : la suivante arrive quand on approche du bas (`molPlus`).
+    const p = await api('/api/v1/bibliotheque?genre=' + n.genre + '&page=0')
+    l = titres(p.elements, (x) => x.artiste || '')
+    l.suite = { genre: n.genre, page: 0, total: p.total, taille: p.taille }
+  } else if (n.type === 'recents' || n.type === 'favoris') {
+    garder = false
+    const r = await api('/api/v1/raccourcis')
+    l = titres(r[n.type] || [], (x) => x.artiste || '')
+  } else if (n.type === 'horsLigne') {
+    garder = false
+    await listeHorsLigne()
+    connaitre(HL.liste)
+    const ids = HL.liste.map((x) => x.id)
+    l = HL.liste.map((x) => ({ texte: x.titre || '—', petit: x.artiste || '', lire: { ids, id: x.id, ici: true }, id: x.id }))
+  } else if (n.type === 'sorties') {
+    garder = false
+    l = molSorties().map((s) => ({ texte: s.nom, petit: s.detail || '', coche: s.actif, action: () => { s.faire(); molRevenir(); molBulle(T('lecture.joueSur', { ou: s.nom })) } }))
+  } else if (n.type === 'file') {
+    garder = false
+    const tel = surTelephone()
+    const f = tel ? ici.file : (lecteur && lecteur.file) || []
+    const rang = tel ? ici.rang : lecteur ? lecteur.rang : -1
+    l = f.map((x, k) => ({ texte: x.titre || '—', petit: x.artiste || '', coche: k === rang, action: () => { if (tel) passerIci(f[k].id, 0, k, f); else commande({ action: 'aller', rang: k }); molOuvrir({ type: 'lecture' }) } }))
+  }
+  if (garder) MOL.cache.set(cle, l)
+  return l
+}
+/** La page suivante d'un rayon, quand la sélection approche du bas. */
+async function molPlus() {
+  const s = MOL.lignes.suite
+  if (!s || MOL.chargeSuite || (s.page + 1) * s.taille >= s.total) return
+  MOL.chargeSuite = true
+  try {
+    const p = await api('/api/v1/bibliotheque?genre=' + s.genre + '&page=' + (s.page + 1))
+    connaitre(p.elements)
+    s.page++
+    const tout = [...MOL.lignes.map((x) => x.id), ...p.elements.map((x) => x.id)]
+    for (const x of MOL.lignes) x.lire.ids = tout
+    MOL.lignes.push(...p.elements.map((x) => ({ texte: x.titre || '—', petit: x.artiste || '', lire: { ids: tout, id: x.id }, id: x.id })))
+    molDessiner()
+  } catch (e) { /* le bas de la liste attendra */ } finally { MOL.chargeSuite = false }
+}
+/** Aléatoire : une page de morceaux prise au hasard dans la bibliothèque, mélangée. */
+async function molAleatoire() {
+  const p0 = await api('/api/v1/bibliotheque?genre=audio&page=0')
+  const pages = Math.max(1, Math.ceil(p0.total / p0.taille))
+  const p = pages > 1 ? await api('/api/v1/bibliotheque?genre=audio&page=' + Math.floor(Math.random() * pages)) : p0
+  connaitre(p.elements)
+  await melanger(p.elements.map((x) => x.id))
+  molOuvrir({ type: 'lecture' })
+}
+
+/** Où peut jouer EnTube : ce PC, les appareils qu'il voit (ampli, télé), ce téléphone — comme « Écouter sur ». */
+function molSorties() {
+  const tel = surTelephone()
+  const dif = !tel && lecteur && lecteur.diffusion
+  const l = []
+  if (capacites.modules.lecteur) {
+    l.push({ nom: T('lecture.cePc'), actif: !tel && !dif && prefs.sortie !== 'telephone', faire: () => { choisirSortie('pc', true); if (tel) quitterIci(true); else if (dif) commande({ action: 'revenirIci' }) } })
+    for (const a of (lecteur && lecteur.appareils) || []) {
+      l.push({ nom: a.nom, detail: T('molette.parLePc'), actif: !!dif && dif.id === a.id, appareil: a.id, faire: () => { choisirSortie('pc', true); if (tel) { quitterIci(true); setTimeout(() => commande({ action: 'diffuser', appareil: a.id }), 400) } else commande({ action: 'diffuser', appareil: a.id }) } })
+    }
+  }
+  if (capacites.modules.streaming || tel) {
+    const enCours = lecteur && lecteur.id && !lecteur.enPause
+    l.push({ nom: T('ici.ceTelephone'), actif: tel || (!dif && prefs.sortie === 'telephone'), ici: true, faire: () => { choisirSortie('telephone', true); if (!tel && enCours) passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) } })
+  }
+  return l
+}
+
+/** Lire `x.lire` sur une sortie : `pc`, `telephone`, ou un appareil du PC. */
+async function molLire(x, ou) {
+  const { ids, id } = x.lire
+  if (ou === 'telephone' || x.lire.ici) {
+    choisirSortie('telephone', true)
+    const k = Math.max(0, ids.indexOf(id))
+    await passerIci(ids[k], 0, k, ids.map((i) => connus.get(i) || { id: i }))
+    // Un film sur ce téléphone : l'image est dans le lecteur plein écran, ouvert par-dessus la molette.
+    if (ici.media && ici.media.tagName === 'VIDEO') return ouvrirLecteur()
+  } else if (ou === 'pc' || ou) {
+    choisirSortie('pc', true)
+    if (surTelephone()) quitterIci(false, true)
+    await commande({ action: 'lire', ids, depuis: id })
+    if (ou !== 'pc') setTimeout(() => commande({ action: 'diffuser', appareil: ou }), 400)
+  } else await lire(ids, id)
+  molOuvrir({ type: 'lecture' })
+}
+
+// ── L'écran ──
+function molOuvrir(n) { MOL.pile.push(n); MOL.sel.push(0); molDessiner() }
+function molRevenir() {
+  if (MOL.choix) return molFermerChoix()
+  if (MOL.pile.length > 1) { MOL.pile.pop(); MOL.sel.pop(); molDessiner(); molCran() }
+}
+async function molDessiner() {
+  if (!MOL.el || MOL.el.hidden) return
+  const n = molNoeud()
+  MOL.titre.textContent = n.type === 'racine' ? 'EnTube' : molTitre(n)
+  molMajOu()
+  if (n.type === 'lecture') return molDessinerLecture()
+  const g = ++MOL.generation
+  if (!MOL.corps.querySelector('.mol-liste')) MOL.corps.replaceChildren(el('p', { class: 'mol-attente', texte: T('chargement') }))
+  let l
+  try { l = await molLignes(n) } catch (e) { if (g === MOL.generation) MOL.corps.replaceChildren(el('p', { class: 'mol-attente', texte: e.message })); return }
+  if (g !== MOL.generation) return
+  MOL.lignes = l
+  const k = MOL.sel.length - 1
+  MOL.sel[k] = Math.min(MOL.sel[k], Math.max(0, l.length - 1))
+  const sel = MOL.sel[k]
+  const visibles = Math.max(4, Math.floor((MOL.corps.clientHeight || 280) / MOL_RANG))
+  const debut = Math.max(0, Math.min(sel - Math.floor(visibles / 2), l.length - visibles))
+  if (!l.length) return MOL.corps.replaceChildren(el('p', { class: 'mol-attente', texte: T('biblio.aucun') }))
+  const ul = el('ul', { class: 'mol-liste' }, l.slice(debut, debut + visibles).map((x, j) => {
+    const i = debut + j
+    const li = el('li', { class: 'mol-ligne', 'aria-selected': String(i === sel), 'data-i': String(i) },
+      x.lire ? el('span', { class: 'mol-fond mol-fond--pc', texte: '▶ ' + T('molette.surPc') }) : null,
+      x.lire ? el('span', { class: 'mol-fond mol-fond--ici', texte: T('molette.ici') + ' ▶' }) : null,
+      el('span', { class: 'mol-contenu' }, el('span', { class: 'mol-texte', texte: x.texte }), x.petit ? el('small', { texte: x.petit }) : null, x.coche ? icone('coche') : x.ouvre ? el('span', { class: 'mol-chevron', texte: '›' }) : null))
+    brancherLigneMolette(li)
+    return li
+  }))
+  const parts = [ul]
+  if (l.length > visibles) parts.push(el('span', { class: 'mol-ascenseur', style: `top:${(debut / l.length) * 100}%;height:${Math.max(8, (visibles / l.length) * 100)}%` }))
+  MOL.corps.replaceChildren(...parts)
+  if (l.suite && sel > l.length - 8) molPlus()
+}
+function molDessinerLecture() {
+  const v = etatAffiche()
+  if (!v || !v.titre) return MOL.corps.replaceChildren(el('p', { class: 'mol-attente', texte: T('accueil.rien') }))
+  if (!MOL.corps.querySelector('.mol-lecture') || MOL.corps.dataset.id !== String(v.id)) {
+    MOL.corps.dataset.id = String(v.id)
+    MOL.lecture = { image: vignette(v.id, 'mol-pochette'), titre: el('b'), artiste: el('span'), ou: el('span', { class: 'mol-joue' }), barre: el('i'), ecoule: el('span'), reste: el('span'), vol: el('i'), volNombre: el('span') }
+    const x = MOL.lecture
+    MOL.corps.replaceChildren(el('div', { class: 'mol-lecture' },
+      x.image, el('div', { class: 'mol-lecture__textes' }, x.titre, x.artiste, x.ou),
+      el('div', { class: 'mol-progression' }, x.barre), el('div', { class: 'mol-temps' }, x.ecoule, x.reste),
+      el('div', { class: 'mol-volume' }, icone('volumeBas'), el('div', { class: 'mol-progression' }, x.vol), x.volNombre)))
+  }
+  const x = MOL.lecture
+  x.titre.textContent = v.titre
+  x.artiste.textContent = v.artiste || ''
+  x.ou.textContent = molOuTexte()
+  const d = Math.max(1, v.duree || 0)
+  const p = Math.min(d, v.position || 0)
+  x.barre.style.width = ((p / d) * 100).toFixed(1) + '%'
+  x.ecoule.textContent = duree(p)
+  x.reste.textContent = '-' + duree(d - p)
+  const vol = MOL.volume ?? Math.round(v.volume ?? 100)
+  x.vol.style.width = vol + '%'
+  x.volNombre.textContent = String(vol)
+}
+const molOuTexte = () => { const tel = surTelephone(); const dif = !tel && lecteur && lecteur.diffusion; return T(enVideo() ? 'lecture.regardeSur' : 'lecture.joueSur', { ou: tel ? T('ici.ceTelephone') : dif ? dif.nom : T('lecture.cePc') }) }
+function molMajOu() {
+  const tel = surTelephone()
+  const dif = !tel && lecteur && lecteur.diffusion
+  MOL.ou.replaceChildren(icone(tel ? 'telephone' : dif ? 'appareil' : 'ecouter'), tel ? T('molette.ici') : dif ? dif.nom : 'PC')
+  const v = etatAffiche()
+  MOL.indicateur.replaceChildren(v && v.titre ? icone(v.enPause ? 'pause' : 'lecture') : '')
+}
+/** L'état du lecteur a changé : l'écran « En lecture » et l'indicateur suivent. */
+function molMaj() {
+  if (!MOL.el || MOL.el.hidden) return
+  molMajOu()
+  if (molNoeud() && molNoeud().type === 'lecture') molDessinerLecture()
+}
+function molBulle(t) {
+  MOL.bulle.textContent = t
+  MOL.bulle.classList.add('vue')
+  clearTimeout(molBulle.m)
+  molBulle.m = setTimeout(() => MOL.bulle.classList.remove('vue'), 1600)
+}
+
+// ── « Lire sur… » ──
+function molChoix(i) {
+  const n = molNoeud()
+  if (n.type === 'lecture') return molOuvrir({ type: 'sorties' })
+  const x = MOL.lignes[i ?? MOL.sel[MOL.sel.length - 1]]
+  if (!x || !x.lire) return molBulle(T('molette.maintenirMorceau'))
+  const options = []
+  if (x.lire.ici) options.push({ nom: T('ici.ceTelephone'), faire: () => molLire(x, 'telephone') })
+  else {
+    for (const s of molSorties()) options.push({ nom: s.nom, petit: s.detail, faire: () => molLire(x, s.ici ? 'telephone' : s.appareil || 'pc') })
+    if (capacites.modules.lecteur) options.push({ nom: T('fiche.file'), faire: () => commande({ action: 'ajouter', ids: [x.lire.id] }).then(() => molBulle(T('fiche.ajoute'))) })
+  }
+  if (x.id && capacites.modules.fiches) options.push({ nom: T('molette.infos'), faire: () => ouvrirFiche(x.id) })
+  MOL.choix = { options, sel: 0 }
+  if (navigator.vibrate) navigator.vibrate(12)
+  molDessinerChoix()
+}
+function molDessinerChoix() {
+  const c = MOL.choix
+  MOL.choixEl.hidden = false
+  MOL.choixEl.replaceChildren(el('p', { texte: T('molette.lireSur') }), el('ul', { class: 'mol-liste' }, c.options.map((o, k) =>
+    el('li', { class: 'mol-ligne', 'aria-selected': String(k === c.sel), onclick: () => { c.sel = k; molValiderChoix() } },
+      el('span', { class: 'mol-contenu' }, el('span', { class: 'mol-texte', texte: o.nom }), o.petit ? el('small', { texte: o.petit }) : null)))))
+}
+function molValiderChoix() {
+  const o = MOL.choix.options[MOL.choix.sel]
+  molFermerChoix()
+  o.faire()
+}
+function molFermerChoix() { MOL.choix = null; MOL.choixEl.hidden = true }
+
+// ── Les gestes ──
+// Le petit « clic » d'un cran (Web Audio, à part du son d'EnTube) et une vibration là où elle existe.
+let clicCtx = null
+function molCran() {
+  if (navigator.vibrate) navigator.vibrate(4)
+  try {
+    if (!clicCtx || clicCtx.state !== 'running') return
+    const o = clicCtx.createOscillator()
+    const g = clicCtx.createGain()
+    o.frequency.value = 2400
+    g.gain.value = 0.03
+    o.connect(g).connect(clicCtx.destination)
+    o.start()
+    o.stop(clicCtx.currentTime + 0.008)
+  } catch (e) { /* sans clic */ }
+}
+/** Le clic ne se réveille que sur un geste (règle des navigateurs, surtout sur iPhone). */
+function molReveillerClic() {
+  try {
+    clicCtx = clicCtx || new (window.AudioContext || window.webkitAudioContext)()
+    if (clicCtx.state !== 'running') clicCtx.resume().catch(() => null)
+  } catch (e) { clicCtx = null }
+}
+function molTourner(sens) {
+  if (MOL.choix) { MOL.choix.sel = (MOL.choix.sel + sens + MOL.choix.options.length) % MOL.choix.options.length; molDessinerChoix(); return molCran() }
+  const n = molNoeud()
+  if (n.type === 'lecture') return molVolume(sens)
+  const k = MOL.sel.length - 1
+  const s = Math.max(0, Math.min(MOL.lignes.length - 1, MOL.sel[k] + sens))
+  if (s !== MOL.sel[k]) { MOL.sel[k] = s; molDessiner(); molCran() }
+}
+/** Le volume de l'endroit qui joue : ici (le gain), ou le PC / l'ampli (au plus quatre envois par seconde). */
+function molVolume(sens) {
+  const v = etatAffiche()
+  const base = MOL.volume ?? Math.round((v && v.volume) ?? 100)
+  MOL.volume = Math.max(0, Math.min(100, base + sens * 4))
+  molDessinerLecture()
+  molCran()
+  if (ici.media) { reglerVolumeIci(MOL.volume); return }
+  if (MOL.minuterieVolume) return
+  MOL.minuterieVolume = setTimeout(() => { MOL.minuterieVolume = null; commande({ action: 'volume', volume: MOL.volume }); setTimeout(() => { MOL.volume = null }, 2500) }, 250)
+}
+function molCentre() {
+  if (MOL.choix) return molValiderChoix()
+  const n = molNoeud()
+  if (n.type === 'lecture') return basculer()
+  const x = MOL.lignes[MOL.sel[MOL.sel.length - 1]]
+  if (!x) return
+  if (x.ouvre) return molOuvrir(x.ouvre)
+  if (x.action) return x.action()
+  if (x.lire) molLire(x, null)
+}
+
+function brancherRoue() {
+  const roue = MOL.roue
+  let angle = null
+  let cumul = 0
+  let depart = null
+  const angleDe = (ev) => { const r = roue.getBoundingClientRect(); return Math.atan2(ev.clientY - (r.top + r.height / 2), ev.clientX - (r.left + r.width / 2)) * 180 / Math.PI }
+  roue.addEventListener('pointerdown', (ev) => {
+    if (ev.target.closest('.mol-centre')) return
+    angle = angleDe(ev)
+    cumul = 0
+    depart = { x: ev.clientX, y: ev.clientY, t: Date.now() }
+    roue.classList.add('tourne')
+    roue.setPointerCapture(ev.pointerId)
+  })
+  roue.addEventListener('pointermove', (ev) => {
+    if (angle === null) return
+    const a = angleDe(ev)
+    let d = a - angle
+    if (d > 180) d -= 360
+    if (d < -180) d += 360
+    angle = a
+    cumul += d
+    while (cumul >= 24) { cumul -= 24; molTourner(1) }
+    while (cumul <= -24) { cumul += 24; molTourner(-1) }
+  })
+  const fin = (ev) => {
+    roue.classList.remove('tourne')
+    molReveillerClic()
+    // Le geste qui autorise le volume d'ici (iPhone).
+    if (ici.media && molNoeud().type === 'lecture') preparerGain()
+    // Un simple toucher (sans tourner) sur un repère : MENU, précédent, suivant, lecture / pause.
+    if (depart && Math.hypot(ev.clientX - depart.x, ev.clientY - depart.y) < 10 && Date.now() - depart.t < 450) {
+      const a = angleDe(ev)
+      if (a > -135 && a < -45) molRevenir()
+      else if (a >= 45 && a <= 135) { basculer(); molCran() }
+      else if (a > -45 && a < 45) { suivant(); molCran() }
+      else { precedent(); molCran() }
+    }
+    angle = null
+    depart = null
+  }
+  roue.addEventListener('pointerup', fin)
+  roue.addEventListener('pointercancel', () => { roue.classList.remove('tourne'); angle = null; depart = null })
+  // Le centre : appui court → ouvrir / lire ; maintenu ½ s → « Lire sur… ».
+  const c = MOL.centre
+  let minuterie = null
+  let maintenu = false
+  c.addEventListener('pointerdown', (ev) => {
+    ev.stopPropagation()
+    maintenu = false
+    c.classList.add('appui', 'maintien')
+    minuterie = setTimeout(() => { maintenu = true; c.classList.remove('maintien'); if (!MOL.choix) molChoix() }, 500)
+  })
+  c.addEventListener('pointerup', () => {
+    clearTimeout(minuterie)
+    c.classList.remove('appui', 'maintien')
+    molReveillerClic()
+    if (!maintenu) molCentre()
+    maintenu = true
+  })
+  c.addEventListener('pointerleave', () => { clearTimeout(minuterie); c.classList.remove('appui', 'maintien') })
+}
+/** Une ligne : toucher → l'ouvrir ; maintenir → « Lire sur… » ; glisser → sur le PC (droite) ou ici (gauche). */
+function brancherLigneMolette(li) {
+  const contenu = li.querySelector('.mol-contenu')
+  let x0 = null
+  let y0 = 0
+  let dx = 0
+  let minuterie = null
+  let maintenu = false
+  li.addEventListener('pointerdown', (ev) => {
+    x0 = ev.clientX
+    y0 = ev.clientY
+    dx = 0
+    maintenu = false
+    minuterie = setTimeout(() => { maintenu = true; MOL.sel[MOL.sel.length - 1] = Number(li.dataset.i); molChoix(Number(li.dataset.i)) }, 550)
+    li.setPointerCapture(ev.pointerId)
+  })
+  li.addEventListener('pointermove', (ev) => {
+    if (x0 === null) return
+    dx = ev.clientX - x0
+    if (Math.abs(dx) > 8 || Math.abs(ev.clientY - y0) > 8) clearTimeout(minuterie)
+    const x = MOL.lignes[Number(li.dataset.i)]
+    if (x && x.lire && Math.abs(dx) > 8) { li.classList.add('glisse'); contenu.style.transition = 'none'; contenu.style.transform = `translateX(${Math.max(-140, Math.min(140, dx))}px)` }
+  })
+  li.addEventListener('pointerup', () => {
+    clearTimeout(minuterie)
+    contenu.style.transition = ''
+    contenu.style.transform = ''
+    setTimeout(() => li.classList.remove('glisse'), 200)
+    molReveillerClic()
+    const i = Number(li.dataset.i)
+    const x = MOL.lignes[i]
+    if (maintenu || x0 === null) { x0 = null; return }
+    x0 = null
+    if (x && x.lire && dx > 90 && capacites.modules.lecteur && !x.lire.ici) return molLire(x, 'pc')
+    if (x && x.lire && dx < -90 && capacites.modules.streaming) return molLire(x, 'telephone')
+    if (Math.abs(dx) < 8) { MOL.sel[MOL.sel.length - 1] = i; molCentre() }
+  })
+  li.addEventListener('pointercancel', () => { clearTimeout(minuterie); x0 = null; contenu.style.transform = '' })
 }
 
 // ── Sharo (§ 19.11) ───────────────────────────────────────────────────
@@ -2560,6 +3024,7 @@ async function demarrer() {
   }
   construireNav()
   construireLecteur()
+  appliquerNavigation()
   if (capacites.modules.lecteur) {
     api('/api/v1/lecteur').then((r) => { lecteur = r.lecteur; recuA = performance.now(); majLecteur() }).catch(() => null)
     ouvrirFlux()
@@ -2575,6 +3040,7 @@ function construireNav() {
   for (const v of vues) nav.append(el('button', { 'data-vue': v, 'aria-current': v === vueCourante ? 'page' : 'false', onclick: () => afficher(v) }, icone(v), el('span', { texte: T('nav.' + v) })))
   nav.hidden = false
   if (!$('#sortie')) $('#etat').before(el('button', { id: 'sortie', class: 'sortie', hidden: true, onclick: ouvrirSorties }))
+  if (!$('#navMolette')) $('#sortie').before(el('button', { id: 'navMolette', class: 'tete__molette', 'aria-label': T('molette.passer'), 'aria-pressed': 'false', onclick: () => choisirNavigation('molette') }, icone('molette')))
   majBoutonSortie()
   return vues
 }
