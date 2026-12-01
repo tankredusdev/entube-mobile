@@ -401,6 +401,13 @@ const connaitre = (l) => { for (const e of l || []) if (e && e.id) connus.set(e.
  * l'écran, ou dans le lecteur). Sans le droit de piloter le PC mais avec celui de lire ici : ici.
  */
 const jouerIci = () => !!(capacites && capacites.modules.streaming && (prefs.sortie === 'telephone' || !capacites.modules.lecteur))
+/** Ajoute à la file de ce qui joue : celle du téléphone quand il joue lui-même, sinon celle du PC. */
+function ajouterFile(ids) {
+  if (!surTelephone()) return commande({ action: 'ajouter', ids })
+  for (const id of ids) if (!ici.file.some((x) => x.id === id)) ici.file.push(connus.get(id) || { id })
+  if (L.file) majFile(true)
+  return Promise.resolve()
+}
 function lire(ids, depuis) {
   if (!jouerIci()) return commande({ action: 'lire', ids, depuis: depuis || null })
   const file = ids.map((id) => connus.get(id) || { id })
@@ -646,7 +653,8 @@ function modeHorsConnexion() {
 // ── Les onglets ───────────────────────────────────────────────────────
 async function vueEcouter() {
   const vue = $('#vue')
-  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.ecouter') }), invitationIos(), carteEnCours(), el('div', { id: 'reprise' }))
+  // Sans invitation (hors iPhone, ou page déjà installée), rien : un `null` passé à replaceChildren s'affiche « null ».
+  vue.replaceChildren(...[el('h1', { class: 'titre-page', texte: T('nav.ecouter') }), invitationIos(), carteEnCours(), el('div', { id: 'reprise' })].filter(Boolean))
   majReprise(true)
   if (!capacites.modules.bibliotheque) return
   const raccourcis = el('div')
@@ -1362,10 +1370,11 @@ async function rendreArtiste(c, nom) {
 
 async function rendreFiche(c, id) {
   const e = await api('/api/v1/element/' + encodeURIComponent(id))
+  if (e && e.titre) connaitre([{ ...e, id }])
   const info = el('p', { class: 'discret', role: 'status' })
   const indispo = (b) => { if (!e.disponible) b.disabled = true; return b }
   const lireB = capacites.modules.lecteur ? indispo(action('lecture', T('fiche.lireCourt'), T('fiche.lire'), () => commande({ action: 'lire', ids: [id] }).then(() => { info.textContent = T('fiche.lance') }), true)) : null
-  const file = capacites.modules.lecteur ? indispo(action('file', T('fiche.fileCourt'), T('fiche.file'), () => commande({ action: 'ajouter', ids: [id] }).then(() => { info.textContent = T('fiche.ajoute') }))) : null
+  const file = capacites.modules.lecteur || surTelephone() ? indispo(action('file', T('fiche.fileCourt'), T('fiche.file'), () => ajouterFile([id]).then(() => { info.textContent = T('fiche.ajoute') }))) : null
   // Écouter ou regarder ici : par le lecteur unique du téléphone (jamais un second lecteur dans la fiche) ; le PC
   // se tait, un autre téléphone s'arrête (une seule lecture à la fois).
   const ici = (e.lisibleIci || (e.enMorceaux && MSE)) && e.disponible ? action('telephone', T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter'), T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter'), () => { choisirSortie('telephone', true); passerIci(id, 0, 0, [{ id, titre: e.titre, artiste: e.artiste, genre: e.genre }]); ouvrirLecteur() }) : null
@@ -2158,11 +2167,15 @@ function majFile(force) {
   L.fileBouton.setAttribute('aria-pressed', String(fileOuverte))
   L.file.hidden = !fileOuverte
   if (!fileOuverte) return
-  const f = lecteur.file || []
-  const sig = lecteur.rang + '|' + f.map((x) => x.id).join(',')
+  // La file de ce qui joue : celle du téléphone quand il joue lui-même (avant, toujours celle du PC — retour du
+  // 1er déc. : « quand un album est lu, les fichiers suivants et précédents n'apparaissent pas »).
+  const tel = surTelephone()
+  const f = (tel ? ici.file : lecteur && lecteur.file) || []
+  const rang = tel ? ici.rang : lecteur ? lecteur.rang : -1
+  const sig = (tel ? 't' : 'p') + rang + '|' + f.map((x) => x.id).join(',')
   if (!force && sig === fileSignature) return
   fileSignature = sig
-  L.file.replaceChildren(...f.map((x, i) => el('li', {}, el('button', { class: 'ligne', 'aria-current': i === lecteur.rang ? 'true' : null, onclick: () => commande({ action: 'aller', rang: i }) },
+  L.file.replaceChildren(...f.map((x, i) => el('li', {}, el('button', { class: 'ligne', 'aria-current': i === rang ? 'true' : null, onclick: () => (tel ? passerIci(x.id, 0, i, f) : commande({ action: 'aller', rang: i })) },
     el('span', {}, el('b', { texte: x.titre || '—' }), el('small', { texte: x.artiste || '' }))))))
 }
 
@@ -2639,7 +2652,7 @@ function molChoix(i) {
   if (x.lire.ici) options.push({ nom: T('ici.ceTelephone'), faire: () => molLire(x, 'telephone') })
   else {
     for (const s of molSorties()) options.push({ nom: s.nom, petit: s.detail, faire: () => molLire(x, s.ici ? 'telephone' : s.appareil || 'pc') })
-    if (capacites.modules.lecteur) options.push({ nom: T('fiche.file'), faire: () => commande({ action: 'ajouter', ids: [x.lire.id] }).then(() => molBulle(T('fiche.ajoute'))) })
+    if (capacites.modules.lecteur || surTelephone()) options.push({ nom: T('fiche.file'), faire: () => ajouterFile([x.lire.id]).then(() => molBulle(T('fiche.ajoute'))) })
   }
   if (x.id && capacites.modules.fiches) options.push({ nom: T('molette.infos'), faire: () => ouvrirFiche(x.id) })
   MOL.choix = { options, sel: 0 }
