@@ -1728,7 +1728,8 @@ function activitesLecture() {
 /** Arrêter sur le PC (`pc`), le téléphone qui joue (`telephones`), ou tout (`tout`). */
 function arreterPartout(cible) {
   if (cible !== 'pc' && ici.media) quitterIci(false, true)
-  api('/api/v1/arreter', { methode: 'POST', corps: { cible } }).catch((x) => etat(x.message, false))
+  // Un PC d'avant la 2.54.5 ne connaît pas `/api/v1/arreter` : la commande `stop` du lecteur, qu'il connaît.
+  api('/api/v1/arreter', { methode: 'POST', corps: { cible } }).catch(() => (cible !== 'telephones' && capacites && capacites.modules.lecteur ? commande({ action: 'stop' }) : null))
   etat(T(cible === 'tout' ? 'encours.toutArrete' : 'encours.arrete'), true)
   setTimeout(majEnCours, 600)
 }
