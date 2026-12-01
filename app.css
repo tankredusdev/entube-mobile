@@ -187,6 +187,10 @@ p { margin: 8px 0; }
 .action[aria-pressed="true"] .action__rond { background: var(--accent); color: var(--accent-texte); }
 .action[disabled] { opacity: 0.5; }
 .action:active .action__rond { transform: scale(0.94); }
+.action--plein .action__rond { background: var(--accent); color: var(--accent-texte); }
+.action__nom { text-align: center; line-height: 1.2; }
+/* La fiche : jusqu'à six actions, en grille qui passe à la ligne proprement. */
+.actions--grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 14px 6px; justify-items: center; margin: 14px 0 8px; }
 /* Le bandeau « Joue sur » (maquette du 30 nov.) : où ça joue, et qui fait le travail. */
 .lecteur__joue { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 420px; margin: 0 auto 4px; padding: 8px 12px; border: 0; border-radius: 12px; background: var(--surface); color: var(--texte); text-align: left; }
 .lecteur__joue-icone svg { width: 20px; height: 20px; display: block; color: var(--accent-lisible); }

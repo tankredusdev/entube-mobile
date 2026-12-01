@@ -151,6 +151,8 @@ const ICONES = {
   droite: 'M9 6l6 6-6 6',
   partager: 'M12 3l4 4h-3v7h-2V7H8zM5 10h3v2H6v8h12v-8h-2v-2h3v12H5z',
   telecharger: 'M11 3h2v9l3-3 1.4 1.4L12 15.8 6.6 10.4 8 9l3 3zM5 18h14v2H5z',
+  coeur: 'M12 21l-1.5-1.3C5.4 15.1 2 12.1 2 8.4 2 5.4 4.4 3 7.4 3c1.7 0 3.4.8 4.6 2.1C13.2 3.8 14.9 3 16.6 3 19.6 3 22 5.4 22 8.4c0 3.7-3.4 6.7-8.5 11.3z',
+  crayon: 'M3 17.2V21h3.8l11-11-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z',
   synchro: 'M12 4a8 8 0 0 1 7.7 6h-2.1A6 6 0 0 0 7.8 7.8L10 10H4V4l2.4 2.4A8 8 0 0 1 12 4zm-7.7 10h2.1a6 6 0 0 0 9.8 2.2L14 14h6v6l-2.4-2.4A8 8 0 0 1 4.3 14z'
 }
 const icone = (n) => {
@@ -1239,9 +1241,8 @@ async function rendreAlbum(c, artiste, nom) {
 }
 
 /** Une action d'album : une icône dans un rond, son nom court dessous ; `long` : le nom complet (lecteur d'écran). */
-function action(icon, court, long, onclick) {
-  const b = el('button', { class: 'action', 'aria-label': long, onclick }, el('span', { class: 'action__rond' }, icone(icon)), el('span', { class: 'action__nom', texte: court }))
-  return b
+function action(icon, court, long, onclick, principale) {
+  return el('button', { class: 'action' + (principale ? ' action--plein' : ''), 'aria-label': long, onclick }, el('span', { class: 'action__rond' }, icone(icon)), el('span', { class: 'action__nom', texte: court }))
 }
 /** Les actions d'un album, en une rangée d'icônes : Partager, Télécharger, Garder à jour. */
 function actionsAlbum(artiste, nom, titres) {
@@ -1305,27 +1306,26 @@ async function rendreArtiste(c, nom) {
 async function rendreFiche(c, id) {
   const e = await api('/api/v1/element/' + encodeURIComponent(id))
   const info = el('p', { class: 'discret', role: 'status' })
-  const lireB = capacites.modules.lecteur ? el('button', { class: 'bouton bouton--plein', disabled: !e.disponible, onclick: () => commande({ action: 'lire', ids: [id] }).then(() => { info.textContent = T('fiche.lance') }), texte: T('fiche.lire') }) : null
-  const file = capacites.modules.lecteur ? el('button', { class: 'bouton', disabled: !e.disponible, onclick: () => commande({ action: 'ajouter', ids: [id] }).then(() => { info.textContent = T('fiche.ajoute') }), texte: T('fiche.file') }) : null
+  const indispo = (b) => { if (!e.disponible) b.disabled = true; return b }
+  const lireB = capacites.modules.lecteur ? indispo(action('lecture', T('fiche.lireCourt'), T('fiche.lire'), () => commande({ action: 'lire', ids: [id] }).then(() => { info.textContent = T('fiche.lance') }), true)) : null
+  const file = capacites.modules.lecteur ? indispo(action('file', T('fiche.fileCourt'), T('fiche.file'), () => commande({ action: 'ajouter', ids: [id] }).then(() => { info.textContent = T('fiche.ajoute') }))) : null
   // Écouter ou regarder ici : par le lecteur unique du téléphone (jamais un second lecteur dans la fiche) ; le PC
   // se tait, un autre téléphone s'arrête (une seule lecture à la fois).
-  const ici = (e.lisibleIci || (e.enMorceaux && MSE)) && e.disponible ? el('button', { class: 'bouton', onclick: () => { choisirSortie('telephone', true); passerIci(id, 0, 0, [{ id, titre: e.titre, artiste: e.artiste, genre: e.genre }]); ouvrirLecteur() }, texte: T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter') }) : null
+  const ici = (e.lisibleIci || (e.enMorceaux && MSE)) && e.disponible ? action('telephone', T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter'), T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter'), () => { choisirSortie('telephone', true); passerIci(id, 0, 0, [{ id, titre: e.titre, artiste: e.artiste, genre: e.genre }]); ouvrirLecteur() }) : null
   await listeHorsLigne()
   const garder = e.lisibleIci && e.disponible && capacites.modules.streaming && !HL.liste.some((x) => x.id === id)
-    ? el('button', { class: 'bouton', onclick: async (ev) => { const b = ev.currentTarget; if (!(await demanderIci([{ id, titre: e.titre, artiste: e.artiste, album: e.album, piste: e.piste, duree: e.duree, vignette: e.vignette }]))) return; b.disabled = true; info.textContent = T('horsLigne.lance') }, texte: T('horsLigne.telechargerAlbum') })
+    ? action('telecharger', T('album.telecharger'), T('horsLigne.telechargerAlbum'), async (ev) => { const b = ev.currentTarget; if (!(await demanderIci([{ id, titre: e.titre, artiste: e.artiste, album: e.album, piste: e.piste, duree: e.duree, vignette: e.vignette }]))) return; b.disabled = true; info.textContent = T('horsLigne.lance') })
     : null
+  // Favori et Modifier (droit de modifier) : dans la même rangée d'icônes.
+  const favori = capacites.modules.edition ? action('coeur', T('fiche.favori'), T('fiche.favori'), () => api('/api/v1/favori/' + encodeURIComponent(id), { methode: 'POST', corps: {} }).then(() => { info.textContent = T('fiche.favoriFait') }, (x) => { info.textContent = x.message })) : null
+  const modifier = capacites.modules.edition ? action('crayon', T('fiche.modifierCourt'), T('fiche.modifier'), () => formulaireInfos(c, id, e, info)) : null
   const artiste = e.artiste ? el('button', { class: 'lien', onclick: () => ouvrirArtiste(e.artiste), texte: e.artiste }) : null
   // Sans valeurs nulles : replaceChildren écrirait « null » en texte.
   remplir(c, ...[
     el('div', { class: 'entete' }, vignette(e.vignette ? e.id : null, ''),
       el('div', {}, el('h2', { texte: (e.oeuvre && e.oeuvre.titre) || e.titre || '—' }), el('p', { class: 'discret' }, artiste, artiste ? ' · ' : '', [e.album, (e.oeuvre && e.oeuvre.annee) || e.annee, e.duree ? duree(e.duree) : null].filter(Boolean).join(' · ')))),
     !e.disponible ? el('p', { class: 'note', texte: T('fiche.absent') }) : null,
-    el('div', { class: 'rangee' }, lireB, file, ici, garder), info].filter(Boolean))
-  if (capacites.modules.edition) {
-    const favori = el('button', { class: 'bouton', onclick: () => api('/api/v1/favori/' + encodeURIComponent(id), { methode: 'POST', corps: {} }).then(() => { info.textContent = T('fiche.favoriFait') }, (x) => { info.textContent = x.message }), texte: T('fiche.favori') })
-    const modifier = el('button', { class: 'bouton', onclick: () => formulaireInfos(c, id, e, info), texte: T('fiche.modifier') })
-    c.append(el('div', { class: 'rangee' }, favori, modifier))
-  }
+    el('div', { class: 'actions actions--grille' }, [lireB, file, ici, garder, favori, modifier].filter(Boolean)), info].filter(Boolean))
   const o = e.oeuvre
   if (o) {
     if (o.description) c.append(el('h3', { texte: T('fiche.presentation') }), el('p', { texte: o.description }))
