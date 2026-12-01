@@ -1618,7 +1618,6 @@ function construireLecteur() {
     minuterieVolume = setTimeout(() => { minuterieVolume = null; envoyerVolume() }, 250)
   })
   L.volume.addEventListener('change', () => { clearTimeout(minuterieVolume); minuterieVolume = null; envoyerVolume(); setTimeout(() => { if (tenu === 'volume') tenu = null }, 1500) })
-  L.appareil = el('button', { class: 'lecteur__outil', onclick: () => ouvrirFeuille('appareils') }, icone('appareil'), el('span', { class: 'lecteur__appareil' }))
   L.fileBouton = el('button', { class: 'lecteur__outil', 'aria-pressed': 'false', onclick: () => { fileOuverte = !fileOuverte; majFile(true) } }, icone('file'), el('span', { texte: T('lecture.file') }))
   L.ici = el('button', { class: 'lecteur__outil', hidden: true, onclick: () => lecteur && passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) }, icone('telephone'), el('span', { texte: T('ici.passer') }))
   // Le bandeau « Joue sur » (maquette du 30 nov.) : où ça joue, et qui fait le travail ; un toucher ouvre
@@ -1662,7 +1661,9 @@ function construireLecteur() {
         L.repetition),
       L.volumeLigne = el('div', { class: 'volume' }, icone('volumeBas'), L.volume, icone('volumeHaut')),
       L.volumeQui, L.volumeNote, L.rendre,
-      el('div', { class: 'lecteur__outils' }, L.appareil, L.fileBouton, L.ici),
+      // « Écouter sur » s'ouvre par le bandeau du haut, et par lui seul (retour du 1er déc. : « pourquoi une
+      // double fonction ? »).
+      el('div', { class: 'lecteur__outils' }, L.fileBouton, L.ici),
       L.file, L.iciInfo),
     L.voile, L.feuille)
   // Glisser vers le bas pour fermer, comme une feuille.
@@ -1850,8 +1851,6 @@ function majLecteur() {
   L.joueTitre.textContent = T(enVideo() ? 'lecture.regardeSur' : 'lecture.joueSur', { ou })
   L.joueDetail.textContent = T(tel ? (ici.airplay ? 'lecture.detailAirplay' : 'lecture.detailTelephone') : dif ? 'lecture.detailAppareil' : 'lecture.detailPc')
   L.joueIcone.replaceChildren(icone(tel ? (ici.airplay ? 'airplay' : 'telephone') : dif ? 'appareil' : 'ecouter'))
-  L.appareil.querySelector('.lecteur__appareil').textContent = T(enVideo() ? 'ici.regarderSur' : 'ici.ecouterSur').replace(/\s*:\s*$/, '')
-  L.appareil.dataset.on = String(!!dif || tel)
   if (feuilleType === 'appareils') majAppareils()
   majFile(false)
   majSessionMedia(tel ? v : null)
