@@ -194,7 +194,12 @@ body.en-molette #vue, body.en-molette #nav, body.en-molette #mini, body.en-molet
 .mol-ecran { position: relative; width: 100%; max-width: 460px; flex: 1 1 auto; min-height: 220px; max-height: 46vh; border-radius: 18px; background: var(--fond); overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 0 0 1px var(--bord), 0 6px 20px rgb(0 0 0 / 0.08); }
 .mol-barre { display: flex; align-items: center; justify-content: center; position: relative; min-height: 34px; padding: 0 70px; border-bottom: 1px solid var(--bord); }
 .mol-titre { font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mol-ou { position: absolute; right: 10px; display: inline-flex; align-items: center; gap: 4px; font-size: 0.7rem; font-weight: 650; color: var(--accent-lisible); max-width: 64px; overflow: hidden; white-space: nowrap; }
+.mol-ou { position: absolute; right: 6px; display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--surface); font-size: 0.7rem; font-weight: 650; color: var(--accent-lisible); max-width: 78px; overflow: hidden; white-space: nowrap; }
+.mol-ou:active { transform: scale(0.94); }
+.mol-aide { grid-column: 1 / -1; margin: 0; font-size: 0.68rem; color: var(--discret); text-align: center; }
+.mol-lecture { transition: transform 0.15s; touch-action: none; }
+/* Les images de la molette ne s'attrapent pas : un glissé reste un glissé (pas le glisser-déposer de l'image). */
+.molette-app img { pointer-events: none; -webkit-user-drag: none; user-select: none; }
 .mol-ou svg { width: 13px; height: 13px; flex: none; }
 .mol-corps { position: relative; flex: 1; overflow: hidden; }
 .mol-attente { margin: 16px; color: var(--discret); font-size: 0.85rem; text-align: center; }

@@ -1474,6 +1474,16 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
     ici.abandon = ab
     const o = { signal: ab.signal }
     const une = { once: true, signal: ab.signal }
+    // Les écouteurs de cette lecture ignorent le silence d'ouverture (`deverrouillerLecteurs`) : sans cela, sa
+    // position, son « playing » ou sa fin passaient pour ceux du vrai média (reprise à 0:02, morceau sauté).
+    const ecoute = (ev, f, opt) => {
+      const h = (e) => {
+        if (!media.getAttribute('src') || media.src === urlSilence) return
+        if (opt && opt.once) media.removeEventListener(ev, h)
+        f(e)
+      }
+      media.addEventListener(ev, h, { signal: ab.signal })
+    }
     media.pause()
     if (String(media.src).startsWith('blob:') && media.src !== urlSilence) URL.revokeObjectURL(media.src)
     for (const t of media.querySelectorAll('track')) t.remove()
@@ -1483,19 +1493,19 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
     media.setAttribute('x-webkit-airplay', enMemoire ? 'deny' : 'allow')
     media.dataset.tunnel = m.url
     if (!morceaux) poserSousTitres(media, m.pistes, m.soustitres)
-    if (position > 0 && !morceaux) media.addEventListener('loadedmetadata', () => { media.currentTime = position }, une)
+    if (position > 0 && !morceaux) ecoute('loadedmetadata', () => { media.currentTime = position }, une)
     // Le PC se tait dès que le téléphone joue vraiment (pas avant : rien ne se coupe si le téléphone échoue).
-    media.addEventListener('playing', () => commande({ action: 'pauseSeule' }), une)
-    for (const ev of ['play', 'pause', 'timeupdate', 'durationchange']) media.addEventListener(ev, majLecteur, o)
-    media.addEventListener('timeupdate', () => garderReprise(false), o)
-    media.addEventListener('pause', () => garderReprise(true), o)
+    ecoute('playing', () => commande({ action: 'pauseSeule' }), une)
+    for (const ev of ['play', 'pause', 'timeupdate', 'durationchange']) ecoute(ev, majLecteur, o)
+    ecoute('timeupdate', () => garderReprise(false), o)
+    ecoute('pause', () => garderReprise(true), o)
     // Une écoute faite ici rejoint les « Écoutés récemment » du PC (tous les téléphones les voient).
-    media.addEventListener('playing', () => api('/api/v1/recents', { methode: 'POST', corps: { id } }).catch(() => null), une)
-    media.addEventListener('ended', () => { if (ici.rang + 1 >= ici.file.length) { ecrireLocal(REPRISE_CLE, null); signalerIci('fini', id) } sauterIci(1) }, o)
+    ecoute('playing', () => api('/api/v1/recents', { methode: 'POST', corps: { id } }).catch(() => null), une)
+    ecoute('ended', () => { if (ici.rang + 1 >= ici.file.length) { ecrireLocal(REPRISE_CLE, null); signalerIci('fini', id) } sauterIci(1) }, o)
     // Le PC sait toujours qui joue : ce téléphone prend la main en jouant, la garde en pause.
-    media.addEventListener('playing', () => signalerIci('joue', id), o)
-    media.addEventListener('pause', () => { if (ici.media === media) signalerIci('pause', id) }, o)
-    media.addEventListener('error', async () => {
+    ecoute('playing', () => signalerIci('joue', id), o)
+    ecoute('pause', () => { if (ici.media === media) signalerIci('pause', id) }, o)
+    ecoute('error', async () => {
       // Le silence d'ouverture n'est pas une erreur de lecture.
       if (media.src === urlSilence || !media.getAttribute('src')) return
       if (media.dataset.morceaux) { ici.info = T('fiche.formatIci'); majLecteur(); return formatIllisible(id) }
@@ -1509,8 +1519,8 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
     // AirPlay (Safari) : un appareil est-il là ? le son y part-il ? Une liaison perdue met en pause : le son
     // ne revient pas en silence dans le haut-parleur du téléphone.
     if (window.WebKitPlaybackTargetAvailabilityEvent) {
-      media.addEventListener('webkitplaybacktargetavailabilitychanged', (ev) => { ici.airplayDispo = ev.availability === 'available'; majSortie() }, o)
-      media.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', () => {
+      ecoute('webkitplaybacktargetavailabilitychanged', (ev) => { ici.airplayDispo = ev.availability === 'available'; majSortie() }, o)
+      ecoute('webkitcurrentplaybacktargetiswirelesschanged', () => {
         const avant = ici.airplay
         ici.airplay = !!media.webkitCurrentPlaybackTargetIsWireless
         if (avant && !ici.airplay) { media.pause(); ici.info = T('ici.airplayPerdu') }
@@ -2218,7 +2228,7 @@ function construireMolette() {
     el('span', { class: 'mol-repere mol-repere--suiv' }, icone('suivant')),
     el('span', { class: 'mol-repere mol-repere--lire' }, icone('lecture'), icone('pause'))]
   MOL.titre = el('b', { class: 'mol-titre' })
-  MOL.ou = el('span', { class: 'mol-ou' })
+  MOL.ou = el('button', { class: 'mol-ou', 'aria-label': T('molette.basculer'), onclick: () => molBasculer() })
   MOL.indicateur = el('span', { class: 'mol-indicateur' })
   MOL.corps = el('div', { class: 'mol-corps' })
   MOL.choixEl = el('div', { class: 'mol-choix', hidden: true })
@@ -2350,6 +2360,31 @@ function molSorties() {
   return l
 }
 
+/**
+ * Passer la lecture en cours sur l'autre appareil, au même instant (demande du 1er déc. : « passer du PC au
+ * smartphone, pas qu'en restant appuyé ») : `vers` = 'telephone', 'pc', ou rien (l'autre que celui qui joue).
+ * Sans rien en cours : la sortie choisie pour la suite seulement.
+ */
+function molBasculer(vers) {
+  const tel = surTelephone()
+  const cible = vers || (tel ? 'pc' : 'telephone')
+  if (cible === 'pc') {
+    if (!capacites.modules.lecteur) return
+    choisirSortie('pc', true)
+    if (tel) quitterIci(true)
+    else if (lecteur && lecteur.diffusion) commande({ action: 'revenirIci' })
+    molBulle(T('molette.passePc'))
+  } else {
+    if (!capacites.modules.streaming || tel) return
+    choisirSortie('telephone', true)
+    const v = etatAffiche()
+    if (lecteur && lecteur.id) passerIci(lecteur.id, Math.floor((v && v.position) || lecteur.position || 0), lecteur.rang)
+    molBulle(T('molette.passeIci'))
+  }
+  molCran()
+  setTimeout(molMaj, 300)
+}
+
 /** Lire `x.lire` sur une sortie : `pc`, `telephone`, ou un appareil du PC. */
 async function molLire(x, ou) {
   const { ids, id } = x.lire
@@ -2416,8 +2451,10 @@ function molDessinerLecture() {
     MOL.corps.replaceChildren(el('div', { class: 'mol-lecture' },
       x.image, el('div', { class: 'mol-lecture__textes' }, x.titre, x.artiste, x.ou),
       el('div', { class: 'mol-progression' }, x.barre), el('div', { class: 'mol-temps' }, x.ecoule, x.reste),
-      el('div', { class: 'mol-volume' }, icone('volumeBas'), el('div', { class: 'mol-progression' }, x.vol), x.volNombre)),
+      el('div', { class: 'mol-volume' }, icone('volumeBas'), el('div', { class: 'mol-progression' }, x.vol), x.volNombre),
+      el('p', { class: 'mol-aide', texte: T('molette.aideBasculer') })),
       x.infos = el('div', { class: 'mol-infos' }))
+    brancherGlisserLecture(MOL.corps.firstChild)
     const id = v.id
     infosDe(id).then((e) => { if (e && e.genre === 'video' && MOL.corps.dataset.id === String(id)) x.infos.replaceChildren(blocInfosFilm(e)) })
   }
@@ -2601,6 +2638,32 @@ function brancherRoue() {
   })
   c.addEventListener('pointerleave', () => { clearTimeout(minuterie); c.classList.remove('appui', 'maintien') })
 }
+/** L'écran « En lecture » glissé : vers la gauche → ici, vers la droite → sur le PC. */
+function brancherGlisserLecture(zone) {
+  let x0 = null
+  let y0 = 0
+  let dernier = 0
+  zone.addEventListener('pointerdown', (ev) => { x0 = ev.clientX; y0 = ev.clientY; dernier = ev.clientX; zone.setPointerCapture(ev.pointerId) })
+  zone.addEventListener('pointermove', (ev) => {
+    if (x0 === null) return
+    dernier = ev.clientX
+    const dx = ev.clientX - x0
+    if (Math.abs(dx) > Math.abs(ev.clientY - y0)) zone.style.transform = `translateX(${Math.max(-60, Math.min(60, dx / 2))}px)`
+  })
+  // Un geste repris par le navigateur (« pointercancel ») compte quand même, d'après le dernier mouvement.
+  const fin = (ev) => {
+    if (x0 === null) return
+    const dx = (ev.type === 'pointercancel' ? dernier : ev.clientX) - x0
+    x0 = null
+    zone.style.transform = ''
+    molReveillerClic()
+    if (dx < -80) molBasculer('telephone')
+    else if (dx > 80) molBasculer('pc')
+  }
+  zone.addEventListener('pointerup', fin)
+  zone.addEventListener('pointercancel', fin)
+}
+
 /** Une ligne : toucher → l'ouvrir ; maintenir → « Lire sur… » ; glisser → sur le PC (droite) ou ici (gauche). */
 function brancherLigneMolette(li) {
   const contenu = li.querySelector('.mol-contenu')
@@ -2638,7 +2701,18 @@ function brancherLigneMolette(li) {
     if (x && x.lire && dx < -90 && capacites.modules.streaming) return molLire(x, 'telephone')
     if (Math.abs(dx) < 8) { MOL.sel[MOL.sel.length - 1] = i; molCentre() }
   })
-  li.addEventListener('pointercancel', () => { clearTimeout(minuterie); x0 = null; contenu.style.transform = '' })
+  // Repris par le navigateur : un glissé franc compte quand même (sinon, rien).
+  li.addEventListener('pointercancel', () => {
+    clearTimeout(minuterie)
+    contenu.style.transform = ''
+    li.classList.remove('glisse')
+    const x = MOL.lignes[Number(li.dataset.i)]
+    if (x0 !== null && x && x.lire && !maintenu) {
+      if (dx > 90 && capacites.modules.lecteur && !x.lire.ici) molLire(x, 'pc')
+      else if (dx < -90 && capacites.modules.streaming) molLire(x, 'telephone')
+    }
+    x0 = null
+  })
 }
 
 // ── Sharo (§ 19.11) ───────────────────────────────────────────────────
