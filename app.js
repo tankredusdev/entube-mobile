@@ -142,7 +142,13 @@ const ICONES = {
   volumeHaut: 'M4 9h4l5-4v14l-5-4H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z',
   coche: 'M9 16.2l-3.5-3.5L4 14.2l5 5 11-11-1.5-1.5z',
   telephone: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 2v16h10V4zm4 13h2v2h-2z',
-  airplay: 'M3 4h18v12h-4v-2h2V6H5v8h2v2H3zm9 9l6 7H6z'
+  airplay: 'M3 4h18v12h-4v-2h2V6H5v8h2v2H3zm9 9l6 7H6z',
+  soustitres: 'M3 5h18v14H3zm2 2v10h14V7zm2 6h4v2H7zm6 0h4v2h-4z',
+  langue: 'M4 4h16v12H9l-5 4z',
+  plein: 'M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z',
+  recul: 'M11 18V6l-8.5 6zm9 0V6l-8.5 6z',
+  avance: 'M4 18l8.5-6L4 6zm9 0l8.5-6L13 6z',
+  droite: 'M9 6l6 6-6 6'
 }
 const icone = (n) => {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -150,7 +156,7 @@ const icone = (n) => {
   s.setAttribute('aria-hidden', 'true')
   const p = document.createElementNS('http://www.w3.org/2000/svg', 'path')
   p.setAttribute('d', ICONES[n])
-  if (n === 'bas') { p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '2.4'); p.setAttribute('stroke-linecap', 'round') } else p.setAttribute('fill', 'currentColor')
+  if (n === 'bas' || n === 'droite') { p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '2.4'); p.setAttribute('stroke-linecap', 'round') } else p.setAttribute('fill', 'currentColor')
   s.append(p)
   return s
 }
@@ -317,6 +323,8 @@ async function ouvrirFlux() {
       derniereSynchro = Date.now()
       attente = 2000
       etat(T('connecte'), true)
+      // Revenu de veille : le PC (ou un autre téléphone) a peut-être repris la main entre-temps.
+      if (ici.media) api('/api/v1/ici').then(mainAilleurs).catch(() => null)
       // Par la page publiée (§ 19.3) : « À la maison » ou « À distance », d'après le chemin pris.
       if (window.EntubePorte) window.EntubePorte.chemin().then((c) => { if (c && source) etat(T('porte.' + c), true) })
     })
@@ -332,6 +340,8 @@ async function ouvrirFlux() {
       majReprise(false)
     })
     source.addEventListener('droits', () => rafraichirCapacites())
+    // Une seule lecture à la fois : la main est passée au PC ou à un autre téléphone.
+    source.addEventListener('ici', (ev) => { let d = null; try { d = JSON.parse(ev.data) } catch (e) { d = null } if (d) mainAilleurs(d) })
     source.addEventListener('reglages', () => appliquerApparence(true))
     source.addEventListener('error', reprendre)
   } catch (e) {
@@ -621,7 +631,7 @@ function modeHorsConnexion() {
 // ── Les onglets ───────────────────────────────────────────────────────
 async function vueEcouter() {
   const vue = $('#vue')
-  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.ecouter') }), el('div', { id: 'reprise' }))
+  vue.replaceChildren(el('h1', { class: 'titre-page', texte: T('nav.ecouter') }), invitationIos(), el('div', { id: 'reprise' }))
   majReprise(true)
   if (!capacites.modules.bibliotheque) return
   const raccourcis = el('div')
@@ -759,8 +769,8 @@ function codecsDe(o) {
  * Lit le film `id` en morceaux dans `media`, à partir de `position`. Garde ~30 s d'avance, oublie ce qui est loin
  * derrière (la mémoire du téléphone), suit les sauts. `signaler(message)` : une erreur à montrer.
  */
-async function lireEnMorceaux(media, id, position, signaler) {
-  const d = await api('/api/v1/video/' + encodeURIComponent(id), { methode: 'POST', corps: {} })
+async function lireEnMorceaux(media, id, position, signaler, audio) {
+  const d = await api('/api/v1/video/' + encodeURIComponent(id), { methode: 'POST', corps: { audio: audio || 0 } })
   const ms = new MSE()
   // ManagedMediaSource (iPhone) le demande ; AirPlay ne saurait de toute façon pas lire ces morceaux.
   media.disableRemotePlayback = true
@@ -1103,6 +1113,14 @@ window.addEventListener('beforeinstallprompt', (ev) => {
 })
 const installee = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true
 const surIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+/** Firefox sur iPhone (son menu n'est pas celui de Safari). */
+const surFirefoxIos = () => /FxiOS/.test(navigator.userAgent)
+/** La marche à suivre pour poser EnTube sur l'écran d'accueil d'un iPhone : celle du navigateur utilisé d'abord. */
+function etapesIos() {
+  const safari = [el('b', { class: 'discret', texte: T('installer.dansSafari') }), el('ol', { class: 'etapes' }, el('li', { texte: T('installer.safari1') }), el('li', { texte: T('installer.safari2') }), el('li', { texte: T('installer.safari3') }))]
+  const firefox = [el('b', { class: 'discret', texte: T('installer.dansFirefox') }), el('ol', { class: 'etapes' }, el('li', { texte: T('installer.firefox1') }), el('li', { texte: T('installer.firefox2') }))]
+  return surFirefoxIos() ? [...firefox, ...safari] : [...safari, ...firefox]
+}
 function carteInstallation() {
   const c = el('div', { class: 'carte' }, el('b', { texte: T('installer.titre') }))
   if (installee()) {
@@ -1111,11 +1129,27 @@ function carteInstallation() {
   }
   if (invitation) {
     c.append(el('p', {}, el('button', { class: 'bouton bouton--plein', texte: T('installer.bouton'), onclick: async () => { invitation.prompt(); await invitation.userChoice.catch(() => null); invitation = null; vueReglages() } })))
+  } else if (surIos()) {
+    c.append(...etapesIos())
   } else {
-    c.append(el('p', { texte: T(surIos() ? 'installer.ios' : 'installer.android') }))
+    c.append(el('p', { texte: T('installer.android') }))
   }
-  // L'application installée garde ses propres données (iPhone) : on l'associe une fois depuis elle.
+  // L'application installée de l'iPhone reprend l'association du navigateur toute seule (code de transfert).
   c.append(el('p', { class: 'discret', texte: T('installer.associer') }))
+  return c
+}
+/**
+ * Sur un iPhone où EnTube n'est pas encore sur l'écran d'accueil : l'invitation, une seule fois (iOS ne propose
+ * jamais de lui-même d'installer une page — retour du 29 nov. : « ça ne me propose pas »).
+ */
+const INVITATION_CLE = 'entube-invitation-ios'
+function invitationIos() {
+  if (!surIos() || installee() || lireLocal(INVITATION_CLE, false)) return null
+  const c = el('div', { class: 'carte invitation' },
+    el('div', { class: 'invitation__tete' }, el('img', { src: 'apple-touch-icon.png', alt: '', width: 48, height: 48 }), el('div', {}, el('b', { texte: T('installer.titre') }), el('p', { class: 'discret', texte: T('installer.pourquoi') }))),
+    ...etapesIos(),
+    el('p', { class: 'discret', texte: T('installer.associer') }),
+    el('button', { class: 'bouton bouton--plein', texte: T('installer.compris'), onclick: () => { ecrireLocal(INVITATION_CLE, true); c.remove() } }))
   return c
 }
 
@@ -1151,6 +1185,7 @@ async function montrerPage() {
 const ouvrirPage = (rendu) => { pile.push(rendu); history.pushState({ entube: 'page' }, ''); montrerPage() }
 // Le bouton Retour du téléphone (§ 19.2) : il referme le lecteur, puis remonte la pile des pages.
 window.addEventListener('popstate', () => {
+  if (L.feuille && !L.feuille.hidden) return fermerFeuille(true)
   if (!$('#lecteur').hidden) return fermerLecteur(true)
   if (pile.length) { pile.pop(); montrerPage() }
 })
@@ -1252,10 +1287,11 @@ async function rendreArtiste(c, nom) {
 async function rendreFiche(c, id) {
   const e = await api('/api/v1/element/' + encodeURIComponent(id))
   const info = el('p', { class: 'discret', role: 'status' })
-  const lecteurIci = el('div')
   const lireB = capacites.modules.lecteur ? el('button', { class: 'bouton bouton--plein', disabled: !e.disponible, onclick: () => commande({ action: 'lire', ids: [id] }).then(() => { info.textContent = T('fiche.lance') }), texte: T('fiche.lire') }) : null
   const file = capacites.modules.lecteur ? el('button', { class: 'bouton', disabled: !e.disponible, onclick: () => commande({ action: 'ajouter', ids: [id] }).then(() => { info.textContent = T('fiche.ajoute') }), texte: T('fiche.file') }) : null
-  const ici = (e.lisibleIci || (e.enMorceaux && MSE)) && e.disponible ? el('button', { class: 'bouton', onclick: () => lireIci(id, e.genre, lecteurIci, info), texte: T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter') }) : null
+  // Écouter ou regarder ici : par le lecteur unique du téléphone (jamais un second lecteur dans la fiche) ; le PC
+  // se tait, un autre téléphone s'arrête (une seule lecture à la fois).
+  const ici = (e.lisibleIci || (e.enMorceaux && MSE)) && e.disponible ? el('button', { class: 'bouton', onclick: () => { choisirSortie('telephone', true); passerIci(id, 0, 0, [{ id, titre: e.titre, artiste: e.artiste, genre: e.genre }]); ouvrirLecteur() }, texte: T(e.genre === 'video' ? 'fiche.regarder' : 'fiche.ecouter') }) : null
   await listeHorsLigne()
   const garder = e.lisibleIci && e.disponible && capacites.modules.streaming && !HL.liste.some((x) => x.id === id)
     ? el('button', { class: 'bouton', onclick: async (ev) => { const b = ev.currentTarget; if (!(await demanderIci([{ id, titre: e.titre, artiste: e.artiste, album: e.album, piste: e.piste, duree: e.duree, vignette: e.vignette }]))) return; b.disabled = true; info.textContent = T('horsLigne.lance') }, texte: T('horsLigne.telechargerAlbum') })
@@ -1266,7 +1302,7 @@ async function rendreFiche(c, id) {
     el('div', { class: 'entete' }, vignette(e.vignette ? e.id : null, ''),
       el('div', {}, el('h2', { texte: (e.oeuvre && e.oeuvre.titre) || e.titre || '—' }), el('p', { class: 'discret' }, artiste, artiste ? ' · ' : '', [e.album, (e.oeuvre && e.oeuvre.annee) || e.annee, e.duree ? duree(e.duree) : null].filter(Boolean).join(' · ')))),
     !e.disponible ? el('p', { class: 'note', texte: T('fiche.absent') }) : null,
-    el('div', { class: 'rangee' }, lireB, file, ici, garder), info, lecteurIci].filter(Boolean))
+    el('div', { class: 'rangee' }, lireB, file, ici, garder), info].filter(Boolean))
   if (capacites.modules.edition) {
     const favori = el('button', { class: 'bouton', onclick: () => api('/api/v1/favori/' + encodeURIComponent(id), { methode: 'POST', corps: {} }).then(() => { info.textContent = T('fiche.favoriFait') }, (x) => { info.textContent = x.message }), texte: T('fiche.favori') })
     const modifier = el('button', { class: 'bouton', onclick: () => formulaireInfos(c, id, e, info), texte: T('fiche.modifier') })
@@ -1306,43 +1342,6 @@ function formulaireInfos(c, id, e, info) {
   c.append(form)
 }
 
-/** Lire sur ce téléphone (MOBILE-STREAM) : une adresse temporaire, liée à cet appareil. */
-// Lire un média sur le téléphone (Range, sous-titres voisins en WebVTT). `options.position` : reprendre là
-// où en est le PC ; `options.prendre` : le PC se tait dès que le téléphone joue (#99 MO3, pas de double lecture).
-// « Continuer sur le PC » rend la main au PC, à la même position, et arrête le téléphone.
-async function lireIci(id, genre, ou, info, options = {}) {
-  try {
-    let refuse = false
-    const m = await api('/api/v1/media/' + encodeURIComponent(id), { methode: 'POST', corps: {} }).catch((x) => {
-      if (MSE && genre === 'video' && /format/i.test(x.message)) { refuse = true; return { genre: 'video', url: null, soustitres: [] } }
-      throw x
-    })
-    const video = (m.genre || genre) === 'video'
-    const media = el(video ? 'video' : 'audio', { controls: true, playsinline: true, preload: 'metadata', class: 'media-ici' })
-    const url = refuse ? null : await adresseMedia(m)
-    if (enMorceaux(video, url, refuse)) {
-      if (options.prendre) commande({ action: 'pauseSeule' })
-      ou.replaceChildren(media)
-      await lireEnMorceaux(media, id, options.position || 0, (msg) => { info.textContent = msg })
-      media.play().catch(() => null)
-      return
-    }
-    media.addEventListener('error', async () => { if (!(await secoursLecture(media, options.position || 0))) info.textContent = T('fiche.formatIci') })
-    for (const [k, st] of (m.soustitres || []).entries()) media.append(el('track', { kind: 'subtitles', src: st.url, srclang: st.langue || 'und', label: st.langue || T('ici.soustitres'), default: k === 0 }))
-    if (options.position > 0) media.addEventListener('loadedmetadata', () => { media.currentTime = options.position }, { once: true })
-    if (options.prendre) commande({ action: 'pauseSeule' })
-    media.dataset.tunnel = m.url
-    media.src = url
-    const rendre = capacites.modules.lecteur
-      ? el('button', { class: 'bouton', onclick: () => { commande({ action: 'lire', ids: [id], position: Math.floor(media.currentTime || 0) }); media.pause(); info.textContent = T('ici.surPc') }, texte: T('ici.continuerPc') })
-      : null
-    ou.replaceChildren(...[media, rendre].filter(Boolean))
-    media.play().catch(() => null)
-  } catch (x) {
-    info.textContent = x.message
-  }
-}
-
 async function rendrePersonne(c, q) {
   const p = await api('/api/v1/personne/' + encodeURIComponent(q))
   remplir(c, el('div', { class: 'entete' }, p.portrait ? el('img', { src: p.portrait.image, alt: '' }) : el('span', { class: 'vide' }),
@@ -1366,13 +1365,13 @@ async function rendrePersonne(c, q) {
 // du lecteur pilotent alors le téléphone, la file reste celle du PC. Sur iPhone, AirPlay passe par le
 // sélecteur du système (`webkitShowPlaybackTargetPicker`, un geste de l'utilisateur) ; sur Android, par
 // la lecture à distance du navigateur (`media.remote`). Rien n'est inventé : sans ces moyens, pas de bouton.
-const ici = { media: null, id: null, titre: '', artiste: '', rang: -1, file: [], airplayDispo: false, airplay: false, distanteDispo: false, info: '' }
+const ici = { media: null, id: null, titre: '', artiste: '', rang: -1, file: [], airplayDispo: false, airplay: false, distanteDispo: false, info: '', pistes: null, audio: 0, soustitre: null }
 // iOS ne laisse pas une page régler le volume : il se règle par les boutons du téléphone.
 const volumeFixe = (() => { try { const a = document.createElement('audio'); a.volume = 0.5; return a.volume !== 0.5 } catch (e) { return true } })()
 const surTelephone = () => !!ici.media
 
 /** Passe la lecture sur ce téléphone : ce morceau (ou un autre de la file), à cette position. */
-async function passerIci(id, position, rang, fileDonnee) {
+async function passerIci(id, position, rang, fileDonnee, options = {}) {
   const file = fileDonnee || (lecteur && lecteur.file) || ici.file || []
   // On a choisi ce téléphone : le PC se tait tout de suite, sans attendre que le téléphone ait chargé (avant, le
   // PC continuait tant que le chargement durait, et pour de bon si le téléphone échouait).
@@ -1393,15 +1392,17 @@ async function passerIci(id, position, rang, fileDonnee) {
       })
     const video = m.genre === 'video'
     const url = refuse ? null : await adresseMedia(m)
-    const morceaux = !local && enMorceaux(video, url, refuse)
+    // Une autre langue que la première : seule la lecture en morceaux sait choisir la piste de son.
+    const morceaux = !local && (enMorceaux(video, url, refuse) || (video && MSE && options.audio > 0 && capacites && capacites.modules.streaming))
     if (!morceaux && m.trop && !(navigator.serviceWorker && navigator.serviceWorker.controller)) throw new Error(T('ici.tropGros'))
     const ancien = ici.media
+    ici.annonce = false
     const enMemoire = morceaux || String(url).startsWith('blob:')
     // AirPlay demande une adresse que l'appareil lit lui-même : pas avec un média venu en mémoire (essai réel :
     // l'ampli trouvé, pas de son). Ces fois-là, l'ampli se choisit dans « Écouter sur » (le PC le sert).
-    const media = el(video ? 'video' : 'audio', { playsinline: true, preload: 'auto', 'x-webkit-airplay': enMemoire ? 'deny' : 'allow', class: 'media-ici', controls: video })
+    const media = el(video ? 'video' : 'audio', { playsinline: true, preload: 'auto', 'x-webkit-airplay': enMemoire ? 'deny' : 'allow', class: 'media-ici' })
     media.dataset.tunnel = m.url
-    for (const [k, st] of (m.soustitres || []).entries()) media.append(el('track', { kind: 'subtitles', src: st.url, srclang: st.langue || 'und', label: st.langue || T('ici.soustitres'), default: k === 0 }))
+    if (!morceaux) poserSousTitres(media, m.pistes, m.soustitres)
     if (position > 0 && !morceaux) media.addEventListener('loadedmetadata', () => { media.currentTime = position }, { once: true })
     // Le PC se tait dès que le téléphone joue vraiment (pas avant : rien ne se coupe si le téléphone échoue).
     media.addEventListener('playing', () => commande({ action: 'pauseSeule' }), { once: true })
@@ -1410,7 +1411,10 @@ async function passerIci(id, position, rang, fileDonnee) {
     media.addEventListener('pause', () => garderReprise(true))
     // Une écoute faite ici rejoint les « Écoutés récemment » du PC (tous les téléphones les voient).
     media.addEventListener('playing', () => api('/api/v1/recents', { methode: 'POST', corps: { id } }).catch(() => null), { once: true })
-    media.addEventListener('ended', () => { if (ici.rang + 1 >= ici.file.length) ecrireLocal(REPRISE_CLE, null); sauterIci(1) })
+    media.addEventListener('ended', () => { if (ici.rang + 1 >= ici.file.length) { ecrireLocal(REPRISE_CLE, null); signalerIci('fini', id) } sauterIci(1) })
+    // Le PC sait toujours qui joue : ce téléphone prend la main en jouant, la garde en pause.
+    media.addEventListener('playing', () => signalerIci('joue', id))
+    media.addEventListener('pause', () => { if (ici.media === media) signalerIci('pause', id) })
     media.addEventListener('error', async () => {
       if (media.dataset.morceaux) { ici.info = T('fiche.formatIci'); majLecteur(); return formatIllisible(id) }
       if (await secoursLecture(media, position)) return
@@ -1440,14 +1444,18 @@ async function passerIci(id, position, rang, fileDonnee) {
       // Le lecteur se monte d'abord (la page le montre), puis les morceaux arrivent.
       L.iciLecteur.replaceChildren(media)
       L.iciLecteur.hidden = false
-      await lireEnMorceaux(media, id, position, (msg) => { ici.info = msg; majLecteur() })
+      const d = await lireEnMorceaux(media, id, position, (msg) => { ici.info = msg; majLecteur() }, options.audio || 0)
+      m.pistes = d.pistes || m.pistes
+      poserSousTitres(media, m.pistes, d.soustitres)
     } else media.src = url
     const item = file.find((x) => x.id === id)
-    Object.assign(ici, { media, id, rang: rang ?? (file.findIndex((x) => x.id === id)), file, info: '', airplay: false,
+    Object.assign(ici, { media, id, rang: rang ?? (file.findIndex((x) => x.id === id)), file, info: '', airplay: false, pistes: m.pistes || null, audio: options.audio || 0,
       titre: (item && item.titre) || (lecteur && lecteur.id === id && lecteur.titre) || ici.titre,
-      artiste: (item && item.artiste) || (lecteur && lecteur.id === id && lecteur.artiste) || '' })
+      artiste: (item && item.artiste) || (lecteur && lecteur.id === id && lecteur.artiste) || '', album: (item && item.album) || '' })
     L.iciLecteur.replaceChildren(media)
     L.iciLecteur.hidden = !video
+    // Le volume choisi dans l'app vaut aussi pour le morceau suivant.
+    if ((ici.volume ?? 100) < 100) reglerVolumeIci(ici.volume)
     media.play().catch(() => { ici.info = T('ici.toucherLire'); majLecteur() })
     majLecteur()
   } catch (x) {
@@ -1459,6 +1467,48 @@ async function passerIci(id, position, rang, fileDonnee) {
   }
 }
 
+/**
+ * Les sous-titres d'une vidéo (intégrés au film ou fichiers voisins), posés sans être montrés, sauf ceux que le
+ * film marque « par défaut » ou « forcés ». `pistes` : la liste complète ; `compat` : la forme d'avant.
+ */
+function poserSousTitres(media, pistes, compat) {
+  const liste = pistes && pistes.soustitres ? pistes.soustitres.filter((s) => s.url) : (compat || []).map((s, k) => ({ ...s, cle: String(k) }))
+  const montre = liste.find((s) => s.force) || liste.find((s) => s.defaut)
+  for (const st of liste) {
+    const t = el('track', { kind: 'subtitles', src: st.url, srclang: st.langue || 'und', label: libellePiste(st), default: st === montre })
+    t.dataset.cle = st.cle
+    media.append(t)
+  }
+  ici.soustitre = montre ? montre.cle : null
+}
+/** Le nom d'une piste pour la feuille « Sous-titres / Langue » : sa langue, son titre, « forcés ». */
+function libellePiste(p) {
+  const langue = p.langue ? nomLangue(p.langue) : T('ici.langueInconnue')
+  return [langue, p.titre, p.force ? T('ici.forces') : ''].filter(Boolean).join(' — ')
+}
+/** Le nom d'une langue (« fre », « fr », « eng ») dans la langue de la page. */
+function nomLangue(code) {
+  const c = String(code).toLowerCase()
+  const iso = { fre: 'fr', fra: 'fr', eng: 'en', ger: 'de', deu: 'de', spa: 'es', ita: 'it', dut: 'nl', nld: 'nl', pol: 'pl', por: 'pt', jpn: 'ja', chi: 'zh', zho: 'zh', kor: 'ko', rus: 'ru', ara: 'ar' }[c] || c
+  // « Français », comme un titre de liste (le navigateur le rend en minuscules).
+  const majuscule = (s) => s.charAt(0).toLocaleUpperCase() + s.slice(1)
+  try { return majuscule(new Intl.DisplayNames([document.documentElement.lang || 'fr'], { type: 'language' }).of(iso) || code) } catch (e) { return code }
+}
+/** Montre ces sous-titres (`cle`), ou aucun (`null`). */
+function choisirSousTitres(cle) {
+  if (!ici.media) return
+  for (const t of ici.media.querySelectorAll('track')) if (t.track) t.track.mode = t.dataset.cle === cle ? 'showing' : 'disabled'
+  ici.soustitre = cle
+  majLecteur()
+}
+/** Une autre langue (piste de son `rang`) : le film reprend à la même seconde, avec les mêmes sous-titres. */
+function choisirLangue(rang) {
+  if (!ici.media || rang === ici.audio) return
+  const st = ici.soustitre
+  const position = ici.media.currentTime || 0
+  passerIci(ici.id, position, ici.rang, ici.file, { audio: rang }).then(() => { if (st !== null) choisirSousTitres(st) })
+}
+
 /** Le morceau suivant (+1) ou précédent (-1) de la file, joué sur le téléphone. */
 function sauterIci(sens) {
   const k = ici.rang + sens
@@ -1467,18 +1517,43 @@ function sauterIci(sens) {
 }
 
 /** Quitte la sortie « Ce téléphone » ; `versPc` : le PC reprend ce morceau à la même position. */
-function quitterIci(versPc) {
+function quitterIci(versPc, sansSignal) {
   if (!ici.media) return
   const position = Math.floor(ici.media.currentTime || 0)
   // Rendu au PC : la reprise est là-bas désormais ; sinon, gardée ici.
   if (versPc) ecrireLocal(REPRISE_CLE, null)
   else garderReprise(true)
+  // La main revient au PC (le téléphone ne joue plus) ; rendu au PC, il reprend aussitôt. Arrêté parce que la
+  // main est déjà ailleurs : rien à signaler.
+  if (!sansSignal) signalerIci('fini', ici.id)
   if (versPc) commande({ action: 'lire', ids: [ici.id], position })
   ici.media.pause()
   ici.media.removeAttribute('src')
   ici.media.load()
   Object.assign(ici, { media: null, id: null, airplay: false, airplayDispo: false, distanteDispo: false, info: '' })
   L.iciLecteur.replaceChildren()
+  majLecteur()
+}
+
+/** Signale au PC ce que fait le lecteur de ce téléphone (`joue`, `pause`, `fini`) : une seule lecture à la fois. */
+function signalerIci(etatIci, id) {
+  if (!capacites || !capacites.modules.streaming) return
+  // Ce téléphone a pris la main : seulement alors la perdre a un sens (voir `mainAilleurs`).
+  if (etatIci === 'joue') ici.annonce = true
+  api('/api/v1/ici', { methode: 'POST', corps: { etat: etatIci, id: id || '' } }).catch(() => null)
+}
+/**
+ * La main est ailleurs (le PC, ou un autre téléphone) : ce téléphone s'arrête et garde sa position. `d.appareil`
+ * nul : le PC ; sinon l'appareil qui joue.
+ */
+function mainAilleurs(d) {
+  const moi = capacites && capacites.appareil && capacites.appareil.id
+  // Un lecteur qui n'a pas encore vraiment joué n'a pas pris la main : il n'a rien à rendre (sinon, une
+  // reconnexion entre son chargement et son départ l'arrêterait à tort).
+  if (!ici.media || !ici.annonce || !d || d.appareil === moi) return
+  quitterIci(false, true)
+  ici.info = d.appareil ? T('ici.passeeSur', { nom: d.nom || '' }) : T('ici.passeeSurPc')
+  etat(ici.info, true)
   majLecteur()
 }
 
@@ -1491,11 +1566,11 @@ function etatAffiche() {
     return { ...lecteur, position: Math.min(lecteur.duree || Infinity, (lecteur.position || 0) + ecoule) }
   }
   const m = ici.media
-  return { ...(lecteur || {}), id: ici.id, titre: ici.titre, artiste: ici.artiste, enPause: m.paused, position: m.currentTime || 0, duree: isFinite(m.duration) ? m.duration : 0, diffusion: null, file: ici.file, rang: ici.rang }
+  return { ...(lecteur || {}), id: ici.id, titre: ici.titre, artiste: ici.artiste, enPause: m.paused, position: m.currentTime || 0, duree: isFinite(m.duration) ? m.duration : 0, diffusion: null, file: ici.file, rang: ici.rang, volume: ici.volume ?? 100, genre: m.tagName === 'VIDEO' ? 'video' : 'audio' }
 }
 
 function majSortie() {
-  if (L.appareils && !L.appareils.hidden) majAppareils()
+  if (feuilleType === 'appareils') majAppareils()
   majLecteur()
 }
 
@@ -1543,29 +1618,53 @@ function construireLecteur() {
     minuterieVolume = setTimeout(() => { minuterieVolume = null; envoyerVolume() }, 250)
   })
   L.volume.addEventListener('change', () => { clearTimeout(minuterieVolume); minuterieVolume = null; envoyerVolume(); setTimeout(() => { if (tenu === 'volume') tenu = null }, 1500) })
-  L.appareil = el('button', { class: 'lecteur__outil', onclick: ouvrirAppareils }, icone('appareil'), el('span', { class: 'lecteur__appareil' }))
+  L.appareil = el('button', { class: 'lecteur__outil', onclick: () => ouvrirFeuille('appareils') }, icone('appareil'), el('span', { class: 'lecteur__appareil' }))
   L.fileBouton = el('button', { class: 'lecteur__outil', 'aria-pressed': 'false', onclick: () => { fileOuverte = !fileOuverte; majFile(true) } }, icone('file'), el('span', { texte: T('lecture.file') }))
-  L.ici = el('button', { class: 'lecteur__outil', hidden: true, onclick: () => lecteur && passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) }, el('span', { texte: T('ici.passer') }))
-  L.iciLecteur = el('div', { hidden: true })
+  L.ici = el('button', { class: 'lecteur__outil', hidden: true, onclick: () => lecteur && passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) }, icone('telephone'), el('span', { texte: T('ici.passer') }))
+  // Le bandeau « Joue sur » (maquette du 30 nov.) : où ça joue, et qui fait le travail ; un toucher ouvre
+  // « Écouter sur ».
+  L.joueIcone = el('span', { class: 'lecteur__joue-icone' })
+  L.joueTitre = el('b')
+  L.joueDetail = el('small')
+  L.joue = el('button', { class: 'lecteur__joue', onclick: () => ouvrirFeuille('appareils') }, L.joueIcone, el('span', { class: 'lecteur__joue-textes' }, L.joueTitre, L.joueDetail), icone('droite'))
+  // Un film sur ce téléphone : à la place de la jaquette, plein écran d'un toucher.
+  L.iciLecteur = el('div', { class: 'lecteur__video-media', hidden: true })
+  L.pleinEcran = el('button', { class: 'lecteur__plein', 'aria-label': T('lecture.pleinEcran'), onclick: pleinEcran }, icone('plein'))
+  L.video = el('div', { class: 'lecteur__video', hidden: true }, L.iciLecteur, L.pleinEcran)
+  // Sous-titres et langue, sous l'image.
+  L.stBouton = el('button', { class: 'lecteur__piste', onclick: () => ouvrirFeuille('pistes') }, icone('soustitres'), el('span', { texte: T('ici.soustitresTitre') }), el('small'))
+  L.langueBouton = el('button', { class: 'lecteur__piste', onclick: () => ouvrirFeuille('pistes') }, icone('langue'), el('span', { texte: T('ici.langue') }), el('small'))
+  L.pistes = el('div', { class: 'lecteur__pistes', hidden: true }, L.stBouton, L.langueBouton)
+  // Un film : reculer ou avancer de 10 s à la place d'aléatoire et répétition.
+  L.recul = el('button', { class: 'commande', hidden: true, 'aria-label': T('lecture.reculer'), onclick: () => sauterDe(-10) }, icone('recul'))
+  L.avance = el('button', { class: 'commande', hidden: true, 'aria-label': T('lecture.avancer'), onclick: () => sauterDe(10) }, icone('avance'))
+  L.volumeQui = el('p', { class: 'volume__qui' })
   L.volumeNote = el('p', { class: 'discret', hidden: true, texte: T('ici.volumeTelephone') })
+  L.rendre = el('button', { class: 'lecteur__rendre', hidden: true, onclick: () => { choisirSortie('pc', true); quitterIci(true) }, texte: T('ici.rendrePc') })
   L.iciInfo = el('p', { class: 'discret', role: 'status' })
   L.file = el('ol', { class: 'file', hidden: true })
-  L.appareils = el('div', { class: 'appareils', hidden: true })
+  // Les feuilles (« Écouter sur », « Sous-titres et langue ») : posées sur le lecteur assombri.
+  L.feuilleContenu = el('div', { class: 'feuille__contenu' })
+  L.voile = el('div', { class: 'voile', hidden: true, onclick: () => fermerFeuille() })
+  L.feuille = el('div', { class: 'feuille', hidden: true, role: 'dialog', 'aria-modal': 'true' }, el('button', { class: 'feuille__poignee', 'aria-label': T('lecture.fermer'), onclick: () => fermerFeuille() }), L.feuilleContenu)
   $('#lecteur').replaceChildren(
     el('button', { class: 'lecteur__fermer', 'aria-label': T('lecture.fermer'), onclick: () => fermerLecteur() }, icone('bas')),
-    el('div', { class: 'lecteur__haut' }, L.image),
+    L.joue,
+    el('div', { class: 'lecteur__haut' }, L.image, L.video),
     el('div', { class: 'lecteur__bas' },
+      L.pistes,
       L.titre, L.artiste,
       L.position, el('div', { class: 'temps' }, L.ecoule, L.reste),
       el('div', { class: 'commandes' }, L.aleatoire,
         el('button', { class: 'commande', 'aria-label': T('lecture.precedent'), onclick: precedent }, icone('precedent')),
-        L.lire,
+        L.recul, L.lire, L.avance,
         el('button', { class: 'commande', 'aria-label': T('lecture.suivant'), onclick: suivant }, icone('suivant')),
         L.repetition),
       L.volumeLigne = el('div', { class: 'volume' }, icone('volumeBas'), L.volume, icone('volumeHaut')),
-      L.volumeNote,
-      el('div', { class: 'lecteur__outils' }, L.appareil, L.fileBouton),
-      L.appareils, L.file, L.ici, L.iciInfo, L.iciLecteur))
+      L.volumeQui, L.volumeNote, L.rendre,
+      el('div', { class: 'lecteur__outils' }, L.appareil, L.fileBouton, L.ici),
+      L.file, L.iciInfo),
+    L.voile, L.feuille)
   // Glisser vers le bas pour fermer, comme une feuille.
   let depart = null
   $('#lecteur').addEventListener('touchstart', (ev) => { depart = $('#lecteur').scrollTop <= 0 && !ev.target.closest('input') ? ev.touches[0].clientY : null }, { passive: true })
@@ -1575,8 +1674,32 @@ function envoyerVolume() {
   const v = Number(L.volume.value)
   if (v === dernierVolume) return
   dernierVolume = v
-  if (ici.media) ici.media.volume = v / 100
+  if (ici.media) reglerVolumeIci(v)
   else commande({ action: 'volume', volume: v })
+}
+/**
+ * Le volume d'EnTube quand le téléphone joue lui-même (demande du 29 nov. : « impossible de diminuer le son à
+ * partir de l'app »). iOS ignore `media.volume` : le son passe alors par un gain Web Audio, posé au premier
+ * réglage. Seulement pour un média de la même origine ou en mémoire (sinon Web Audio rendrait un silence).
+ */
+let audioCtx = null
+const gainPossible = (m) => !!m && (!volumeFixe || (!!(window.AudioContext || window.webkitAudioContext) && (String(m.currentSrc || m.src).startsWith('blob:') || new URL(m.currentSrc || m.src || '/', location.href).origin === location.origin)))
+function reglerVolumeIci(v) {
+  ici.volume = v
+  const m = ici.media
+  if (!m) return
+  if (!volumeFixe) { m.volume = v / 100; return }
+  if (!gainPossible(m)) return
+  try {
+    if (!m._gain) {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)()
+      const source = audioCtx.createMediaElementSource(m)
+      m._gain = audioCtx.createGain()
+      source.connect(m._gain).connect(audioCtx.destination)
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => null)
+    m._gain.gain.value = v / 100
+  } catch (e) { /* le téléphone garde son volume */ }
 }
 const basculer = () => {
   if (!ici.media) return commande({ action: 'pause' })
@@ -1584,6 +1707,54 @@ const basculer = () => {
   else ici.media.pause()
 }
 const suivant = () => (ici.media ? sauterIci(1) : commande({ action: 'suivant' }))
+/** Avance (ou recule) de `s` secondes : ici, ou sur le PC. */
+function sauterDe(s) {
+  if (ici.media) { ici.media.currentTime = Math.max(0, Math.min((ici.media.duration || Infinity) - 1, (ici.media.currentTime || 0) + s)); return }
+  const v = etatAffiche()
+  if (v) commande({ action: 'seek', position: Math.max(0, (v.position || 0) + s) })
+}
+/** Le film en plein écran (sur iPhone : le lecteur du système, qui sait aussi la recopie d'écran). */
+function pleinEcran() {
+  const m = ici.media
+  if (!m || m.tagName !== 'VIDEO') return
+  try {
+    if (m.webkitEnterFullscreen) m.webkitEnterFullscreen()
+    else if (L.video.requestFullscreen) L.video.requestFullscreen().catch(() => null)
+  } catch (e) { /* pas de plein écran ici */ }
+}
+/** La feuille ouverte sur le lecteur : « appareils » (Écouter sur), « pistes » (Sous-titres et langue), ou aucune. */
+let feuilleType = null
+function ouvrirFeuille(type) {
+  feuilleType = type
+  ici.relaisAide = null
+  appareilsSignature = ''
+  if (type === 'appareils') majAppareils()
+  else majPistes()
+  if (L.feuille.hidden) history.pushState({ entube: 'feuille' }, '')
+  L.voile.hidden = L.feuille.hidden = false
+}
+function fermerFeuille(depuisHistorique) {
+  if (L.feuille.hidden) return
+  if (!depuisHistorique && history.state && history.state.entube === 'feuille') return history.back()
+  L.voile.hidden = L.feuille.hidden = true
+  feuilleType = null
+}
+const canaux = (n) => (n >= 6 ? '5.1' : n === 2 ? T('ici.stereo') : n === 1 ? T('ici.mono') : '')
+/** La feuille « Sous-titres et langue » : toutes les pistes du film, celles en image signalées (PC seulement). */
+function majPistes() {
+  const p = ici.pistes || {}
+  const st = p.soustitres || []
+  const audio = p.audio || []
+  const choix = (texte, detail, actif, action, off) => el('button', { class: 'appareil', 'aria-current': actif ? 'true' : null, disabled: !!off, onclick: action }, el('span', {}, texte, detail ? el('small', { texte: detail }) : null), actif ? icone('coche') : null)
+  L.feuilleContenu.replaceChildren(...[
+    el('h3', { class: 'feuille__titre', texte: T('ici.pistesTitre') }),
+    el('p', { class: 'groupe', texte: T('ici.soustitresTitre') }),
+    el('div', { class: 'liste-choix' }, choix(T('ici.aucun'), null, ici.soustitre === null, () => { choisirSousTitres(null); fermerFeuille() }),
+      ...st.map((s) => choix(libellePiste(s), T(s.image ? 'ici.stImage' : s.interne ? 'ici.stIntegres' : 'ici.stFichier'), ici.soustitre === s.cle, () => { choisirSousTitres(s.cle); fermerFeuille() }, s.image))),
+    audio.length > 1 ? el('p', { class: 'groupe', texte: T('ici.langueSon') }) : null,
+    audio.length > 1 ? el('div', { class: 'liste-choix' }, ...audio.map((a) => choix(libellePiste(a), [canaux(a.canaux), a.defaut ? T('ici.parDefaut') : ''].filter(Boolean).join(' · '), ici.audio === a.rang, () => { fermerFeuille(); choisirLangue(a.rang) }))) : null,
+  ].filter(Boolean))
+}
 const precedent = () => (ici.media ? sauterIci(-1) : commande({ action: 'precedent' }))
 function ouvrirLecteur() {
   const l = $('#lecteur')
@@ -1610,7 +1781,7 @@ function majLecteur() {
   const rien = (!surTelephone() && (!capacites || !capacites.modules.lecteur)) || !v || !v.titre
   m.hidden = rien
   document.body.classList.toggle('avec-mini', !rien)
-  if (rien) { fermerLecteur(); return }
+  if (rien) { fermerLecteur(); majSessionMedia(null); return }
   // La pochette et les textes : seulement quand le morceau change.
   if (v.id !== idAffiche) {
     idAffiche = v.id
@@ -1647,19 +1818,92 @@ function majLecteur() {
   }
   L.aleatoire.setAttribute('aria-pressed', String(!!v.aleatoire))
   L.repetition.setAttribute('aria-pressed', String(!!v.repetition && v.repetition !== 'non'))
-  // Sur le téléphone : aléatoire et répétition sont ceux du PC (pas ici), le volume se règle sur le téléphone.
+  // Sur le téléphone : aléatoire et répétition sont ceux du PC (pas ici) ; un film y saute de 10 s.
   const tel = surTelephone()
+  const video = tel && !!ici.media && ici.media.tagName === 'VIDEO'
   L.ici.hidden = tel || !(capacites && capacites.modules.streaming && v.id)
   L.aleatoire.hidden = L.repetition.hidden = tel
-  L.volumeLigne.hidden = tel && volumeFixe
-  L.volumeNote.hidden = !(tel && volumeFixe)
-  L.iciInfo.textContent = ici.info
-  // La sortie en cours : « Ce PC », l'ampli, « Ce téléphone » ou « AirPlay ».
+  L.recul.hidden = L.avance.hidden = !video
+  // Le film prend la place de la jaquette.
+  L.image.hidden = video
+  L.video.hidden = !video
+  // Sous-titres et langue : seulement s'il y a de quoi choisir.
+  const pis = video ? ici.pistes : null
+  const stDispo = !!(pis && (pis.soustitres || []).length)
+  const langueDispo = !!(pis && (pis.audio || []).length > 1)
+  L.pistes.hidden = !(stDispo || langueDispo)
+  L.stBouton.hidden = !stDispo
+  L.langueBouton.hidden = !langueDispo
+  if (stDispo) { const s = pis.soustitres.find((x) => x.cle === ici.soustitre); L.stBouton.lastChild.textContent = s ? nomLangue(s.langue || '') : T('ici.aucun') }
+  if (langueDispo) { const a = pis.audio.find((x) => x.rang === ici.audio) || pis.audio[0]; L.langueBouton.lastChild.textContent = a.titre || nomLangue(a.langue || '') }
+  // Le volume se règle dans l'app partout : PC, ampli, ou EnTube sur ce téléphone (gain), sauf média d'ailleurs.
+  const sansGain = tel && !gainPossible(ici.media)
   const dif = v.diffusion
-  L.appareil.querySelector('.lecteur__appareil').textContent = tel ? T(ici.airplay ? 'ici.airplay' : 'ici.ceTelephone') : dif ? dif.nom : T('lecture.cePc')
+  L.volumeLigne.hidden = sansGain
+  L.volumeNote.hidden = !sansGain
+  L.volumeQui.hidden = sansGain
+  L.volumeQui.textContent = T(tel ? 'lecture.volumeIci' : dif ? 'lecture.volumeAppareil' : 'lecture.volumePc', { nom: dif ? dif.nom : '' })
+  L.rendre.hidden = !(tel && capacites && capacites.modules.lecteur)
+  L.iciInfo.textContent = ici.info
+  // Le bandeau : « Joue sur : Ce PC », « … : Denon (par le PC) », « … : Ce téléphone — le PC diffuse ».
+  const ou = tel ? T(ici.airplay ? 'ici.airplay' : 'ici.ceTelephone') : dif ? dif.nom : T('lecture.cePc')
+  L.joueTitre.textContent = T(enVideo() ? 'lecture.regardeSur' : 'lecture.joueSur', { ou })
+  L.joueDetail.textContent = T(tel ? (ici.airplay ? 'lecture.detailAirplay' : 'lecture.detailTelephone') : dif ? 'lecture.detailAppareil' : 'lecture.detailPc')
+  L.joueIcone.replaceChildren(icone(tel ? (ici.airplay ? 'airplay' : 'telephone') : dif ? 'appareil' : 'ecouter'))
+  L.appareil.querySelector('.lecteur__appareil').textContent = T(enVideo() ? 'ici.regarderSur' : 'ici.ecouterSur').replace(/\s*:\s*$/, '')
   L.appareil.dataset.on = String(!!dif || tel)
-  if (!L.appareils.hidden) majAppareils()
+  if (feuilleType === 'appareils') majAppareils()
   majFile(false)
+  majSessionMedia(tel ? v : null)
+}
+
+/**
+ * L'écran verrouillé et la Dynamic Island (iPhone), la notification (Android) : titre, artiste, jaquette et
+ * commandes, quand ce téléphone joue lui-même (demande du 30 nov.). La jaquette part en `data:` (512 px,
+ * carrée) : le système ne lit pas une image `blob:` de la page.
+ */
+const sessionMedia = 'mediaSession' in navigator && window.MediaMetadata ? navigator.mediaSession : null
+let sessionId = null
+const jaquettes = new Map()
+function jaquettePourSession(id) {
+  if (!jaquettes.has(id)) {
+    jaquettes.set(id, (async () => {
+      const url = await urlVignette(id)
+      if (!url) return []
+      const img = await createImageBitmap(await (await fetch(url)).blob())
+      const c = document.createElement('canvas')
+      c.width = c.height = 512
+      const k = Math.max(512 / img.width, 512 / img.height)
+      c.getContext('2d').drawImage(img, (512 - img.width * k) / 2, (512 - img.height * k) / 2, img.width * k, img.height * k)
+      return [{ src: c.toDataURL('image/jpeg', 0.85), sizes: '512x512', type: 'image/jpeg' }]
+    })().catch(() => []))
+    if (jaquettes.size > 30) jaquettes.delete(jaquettes.keys().next().value)
+  }
+  return jaquettes.get(id)
+}
+function majSessionMedia(v) {
+  if (!sessionMedia) return
+  if (!v || !v.id) {
+    if (sessionId) { sessionMedia.metadata = null; sessionMedia.playbackState = 'none'; sessionId = null }
+    return
+  }
+  sessionMedia.playbackState = v.enPause ? 'paused' : 'playing'
+  try { if (v.duree > 0) sessionMedia.setPositionState({ duration: v.duree, position: Math.min(Math.max(0, v.position || 0), v.duree), playbackRate: 1 }) } catch (e) { /* position refusée */ }
+  if (sessionId === v.id) return
+  sessionId = v.id
+  const base = { title: v.titre || '', artist: v.artiste || '', album: ici.album || '' }
+  sessionMedia.metadata = new MediaMetadata({ ...base, artwork: [] })
+  jaquettePourSession(v.id).then((artwork) => { if (sessionId === v.id && artwork.length) sessionMedia.metadata = new MediaMetadata({ ...base, artwork }) })
+}
+if (sessionMedia) {
+  const action = (nom, f) => { try { sessionMedia.setActionHandler(nom, f) } catch (e) { /* action inconnue ici */ } }
+  action('play', () => { if (ici.media) ici.media.play().catch(() => null) })
+  action('pause', () => { if (ici.media) ici.media.pause() })
+  action('previoustrack', () => { if (ici.media) sauterIci(-1) })
+  action('nexttrack', () => { if (ici.media) sauterIci(1) })
+  action('seekbackward', () => sauterDe(-10))
+  action('seekforward', () => sauterDe(10))
+  action('seekto', (d) => { if (ici.media && d && d.seekTime != null) ici.media.currentTime = d.seekTime })
 }
 
 /** Le titre en cours surligné dans une page d'album ouverte. */
@@ -1680,11 +1924,6 @@ function majFile(force) {
     el('span', {}, el('b', { texte: x.titre || '—' }), el('small', { texte: x.artiste || '' }))))))
 }
 
-/** Où joue le PC : ce PC, ou un appareil du réseau ; « Arrêter la diffusion » revient sur le PC. */
-function ouvrirAppareils() {
-  L.appareils.hidden = !L.appareils.hidden
-  if (!L.appareils.hidden) majAppareils()
-}
 /**
  * La sortie : « PC » (le téléphone télécommande) ou « Ce téléphone » (il lit lui-même). Gardée ; le
  * bouton en haut de l'écran la montre et la change, sans rien lancer.
@@ -1717,40 +1956,70 @@ function ouvrirSorties() {
 /** Ce qui joue (ou jouerait) est une vidéo : « Regarder sur ». */
 const enVideo = () => { const v = etatAffiche(); return !!(v && v.genre === 'video') || !!(ici.media && ici.media.tagName === 'VIDEO') }
 
+/**
+ * « Écouter sur » / « Regarder sur » (maquette du 30 nov.), en deux groupes :
+ * - **Par le PC** : ce PC, les amplis et télés qu'il voit — il fait le travail, le téléphone commande (un ampli
+ *   de la maison passe toujours par là, pour ne pas charger le téléphone) ;
+ * - **Depuis ce téléphone** : le téléphone lui-même, et le relais par la recopie du système (chez un ami, en
+ *   4G) : AirPlay sur iPhone, « Caster l'écran » ou Miracast sur Android. Pas de Chromecast depuis un iPhone :
+ *   Apple ne le permet qu'aux applications natives.
+ */
+let appareilsSignature = ''
 function majAppareils(cible) {
-  const dans = cible || L.appareils
+  const dans = cible || L.feuilleContenu
   const tel = surTelephone()
   const dif = !tel && lecteur && lecteur.diffusion
   const liste = (lecteur && lecteur.appareils) || []
-  const ligneAppareil = (id, nom, actif, action, icon) => el('button', { class: 'appareil', 'aria-current': actif ? 'true' : null, onclick: action }, icone(icon || (id === 'pc' ? 'ecouter' : 'appareil')), el('span', { texte: nom }), actif ? icone('coche') : null)
+  const video = enVideo()
+  // Redessinée seulement quand quelque chose change (un toucher n'est pas perdu en route).
+  if (!cible) {
+    const sig = JSON.stringify([tel, dif && dif.id, liste.map((a) => a.id), prefs.sortie, ici.airplay, ici.airplayDispo, ici.distanteDispo, video, ici.relaisAide])
+    if (sig === appareilsSignature && dans.childElementCount) return
+    appareilsSignature = sig
+  }
+  const choix = (nom, detail, actif, action, icon) => el('button', { class: 'appareil', 'aria-current': actif ? 'true' : null, onclick: action }, icone(icon || 'appareil'), el('span', {}, nom, detail ? el('small', { texte: detail }) : null), actif ? icone('coche') : null)
   // Vers le PC ou un ampli : le téléphone rend la main à la même position, puis le PC diffuse.
   const versPc = () => { choisirSortie('pc', true); if (tel) quitterIci(true); else if (dif) commande({ action: 'revenirIci' }) }
   const versAppareil = (a) => {
     choisirSortie('pc', true)
     if (tel) { quitterIci(true); setTimeout(() => commande({ action: 'diffuser', appareil: a.id }), 400) } else if (!dif || dif.id !== a.id) commande({ action: 'diffuser', appareil: a.id })
   }
-  // « Ce téléphone » toujours proposé (avec le droit de lire ici) : choisi sans rien en cours, il vaut pour la suite.
-  const peutIci = capacites && capacites.modules.streaming
+  const peutIci = !!(capacites && capacites.modules.streaming) || tel
+  const peutPc = !!(capacites && capacites.modules.lecteur)
   const enCours = lecteur && lecteur.id && !lecteur.enPause
-  const fermer = () => { if (dans !== L.appareils) history.back() }
+  const fermer = () => { if (dans === L.feuilleContenu) fermerFeuille(); else history.back() }
+  // Le téléphone prend la lecture (pour lui, ou pour la relayer) : ce qui jouait sur le PC passe ici.
+  const prendreIci = () => { choisirSortie('telephone', true); if (!tel && enCours) passerIci(lecteur.id, lecteur.position || 0, lecteur.rang) }
+  const aide = (cle) => { ici.relaisAide = cle; majAppareils(dans) }
+  const relais = []
+  if (peutIci && surIos()) {
+    if (video) relais.push(choix(T('ici.relaisRecopie'), T('ici.relaisRecopieGeste'), false, () => { prendreIci(); if (tel) pleinEcran(); aide('recopie') }, 'airplay'))
+    else {
+      // Le sélecteur AirPlay de l'élément ne sert qu'à une adresse que l'enceinte lit elle-même (réseau local).
+      const selecteur = tel && (ici.airplayDispo || ici.airplay) && ici.media.webkitShowPlaybackTargetPicker && ici.media.getAttribute('x-webkit-airplay') !== 'deny'
+      relais.push(choix(T('ici.relaisAirplay'), T(selecteur ? 'ici.relaisAirplayChoisir' : 'ici.relaisAirplayGeste'), ici.airplay, () => { prendreIci(); if (selecteur) ici.media.webkitShowPlaybackTargetPicker(); else aide('airplay') }, 'airplay'))
+    }
+  } else if (peutIci) {
+    if (tel && ici.distanteDispo && ici.media.remote) relais.push(choix(T('ici.diffuserDepuisTelephone'), null, false, () => ici.media.remote.prompt().catch(() => null), 'appareil'))
+    relais.push(choix(T('ici.relaisCaster'), T('ici.relaisCasterGeste'), false, () => { prendreIci(); if (tel && video) pleinEcran(); aide('caster') }, 'appareil'))
+  }
   dans.replaceChildren(...[
-    dans === L.appareils ? el('p', { class: 'discret', texte: T(enVideo() ? 'ici.regarderSur' : 'ici.ecouterSur') }) : null,
-    ligneAppareil('pc', T('lecture.cePc'), !dif && !tel && prefs.sortie !== 'telephone', () => { versPc(); majAppareils(dans); fermer() }),
-    ...liste.map((a) => ligneAppareil(a.id, a.nom, !!dif && dif.id === a.id, () => { versAppareil(a); fermer() })),
-    peutIci || tel ? ligneAppareil('ici', T('ici.ceTelephone'), (tel && !ici.airplay) || (!tel && !dif && prefs.sortie === 'telephone'), () => { choisirSortie('telephone', true); if (!tel && enCours) passerIci(lecteur.id, lecteur.position || 0, lecteur.rang); majAppareils(dans); fermer() }, 'telephone') : null,
-    // AirPlay : le sélecteur d'iOS, d'un geste ; seulement quand le téléphone joue et qu'un appareil est là.
-    tel && (ici.airplayDispo || ici.airplay) && ici.media.webkitShowPlaybackTargetPicker
-      ? ligneAppareil('airplay', T('ici.airplay'), ici.airplay, () => ici.media.webkitShowPlaybackTargetPicker(), 'airplay')
-      : null,
-    // Android : la diffusion officielle du navigateur, depuis le téléphone.
-    tel && ici.distanteDispo && ici.media.remote
-      ? ligneAppareil('distante', T('ici.diffuserDepuisTelephone'), false, () => ici.media.remote.prompt().catch(() => null), 'appareil')
-      : null,
+    dans === L.feuilleContenu ? el('h3', { class: 'feuille__titre', texte: T(video ? 'ici.regarderSur' : 'ici.ecouterSur').replace(/\s*:\s*$/, '') }) : null,
+    peutPc ? el('p', { class: 'groupe', texte: T('sortie.groupePc') }) : null,
+    peutPc ? el('div', { class: 'liste-choix' },
+      choix(T('lecture.cePc'), null, !dif && !tel && prefs.sortie !== 'telephone', () => { versPc(); fermer() }, 'ecouter'),
+      ...liste.map((a) => choix(a.nom, T('sortie.parLePc'), !!dif && dif.id === a.id, () => { versAppareil(a); fermer() }))) : null,
     dif ? el('button', { class: 'bouton bouton--alerte', onclick: () => commande({ action: 'revenirIci' }), texte: T('lecture.arreterDiffusion', { nom: dif.nom }) }) : null,
-    tel ? el('p', { class: 'discret', texte: T(ici.airplay ? 'ici.surAirplay' : 'ici.surTelephone') }) : null,
-    !liste.length && !tel ? el('p', { class: 'discret', texte: T('lecture.aucunAppareilTel') }) : null,
+    peutPc && !liste.length ? el('p', { class: 'aide', texte: T('lecture.aucunAppareilTel') }) : null,
     // Les appareils du réseau (ampli, télé) : le PC les cherche, puis leur envoie la lecture (diffusion).
-    capacites && capacites.modules.lecteur ? el('button', { class: 'bouton bouton--doux', onclick: (ev) => chercherAppareils(ev.currentTarget, dans) }, icone('appareil'), T('lecture.chercherAppareils')) : null].filter(Boolean))
+    peutPc ? el('button', { class: 'bouton bouton--doux', onclick: (ev) => chercherAppareils(ev.currentTarget, dans) }, icone('appareil'), T('lecture.chercherAppareils')) : null,
+    peutIci ? el('p', { class: 'groupe', texte: T('sortie.groupeTelephone') }) : null,
+    peutIci ? el('div', { class: 'liste-choix' },
+      choix(T('ici.ceTelephone'), null, (tel && !ici.airplay) || (!tel && !dif && prefs.sortie === 'telephone'), () => { prendreIci(); fermer() }, 'telephone'),
+      ...relais) : null,
+    ici.relaisAide ? el('p', { class: 'note', role: 'status', texte: T('ici.aide.' + ici.relaisAide) }) : null,
+    peutIci ? el('p', { class: 'aide', texte: T(surIos() ? 'ici.relaisAideIos' : 'ici.relaisAideAndroid') }) : null,
+    tel ? el('p', { class: 'aide', texte: T(ici.airplay ? 'ici.surAirplay' : 'ici.surTelephone') }) : null].filter(Boolean))
 }
 async function chercherAppareils(bouton, dans) {
   bouton.disabled = true

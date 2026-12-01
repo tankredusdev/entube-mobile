@@ -4,10 +4,10 @@
 // - Les requêtes des éléments `<audio>`/`<video>` et des sous-titres (`t/api/v1/…`, plages comprises) sont
 //   confiées à la page, qui tient la liaison WebRTC avec le PC ; la réponse revient ici, morceau par morceau.
 //   Rien de ce qui vient du PC n'est gardé.
-const VERSION = 'entube-porte-2.54.1-02468a90700e'
+const VERSION = 'entube-porte-2.54.3-42efed1c23a6'
 const BASE = self.registration.scope.replace(location.origin, '')
 const TUNNEL = BASE + 't/'
-const ENVELOPPE = ['', 'index.html', 'app.js', 'app.css', 'porte.js', 'entube_porte.js', 'entube_porte_bg.wasm', 'textes.json', 'manifest.webmanifest', 'icone.svg', 'icone-256.png', 'icone-512.png', 'apple-touch-icon.png'].map((f) => BASE + f)
+const ENVELOPPE = ['', 'index.html', 'app.js', 'app.css', 'porte.js', 'entube_porte.js', 'entube_porte_bg.wasm', 'textes.json', 'manifest.webmanifest', 'icone.svg', 'icone-256.png', 'icone-192.png', 'icone-512.png', 'apple-touch-icon.png'].map((f) => BASE + f)
 
 self.addEventListener('install', (ev) => {
   ev.waitUntil(caches.open(VERSION).then((c) => c.addAll(ENVELOPPE)).then(() => self.skipWaiting()))

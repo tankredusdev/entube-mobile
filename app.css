@@ -84,6 +84,12 @@ h3 { font-size: 1.0rem; margin: 20px 0 8px; }
 p { margin: 8px 0; }
 .discret { color: var(--discret); font-size: 0.882rem; }
 .carte { background: var(--surface); border-radius: var(--rayon); padding: 14px; margin-bottom: 12px; }
+/* L'invitation à poser EnTube sur l'écran d'accueil (iPhone) : l'icône, puis la marche à suivre. */
+.invitation__tete { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.invitation__tete img { border-radius: 11px; flex: none; }
+.invitation__tete p { margin: 2px 0 0; }
+.etapes { margin: 6px 0 10px; padding-left: 22px; }
+.etapes li { margin-bottom: 4px; }
 .note { padding: 12px 14px; border-radius: var(--rayon); background: var(--surface); border-left: 4px solid var(--alerte); margin: 12px 0; }
 
 .bouton { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 18px; border-radius: 999px; border: 0; background: var(--surface); font-weight: 600; }
@@ -173,6 +179,39 @@ p { margin: 8px 0; }
 .lecteur__fermer { display: block; margin: 0 auto 6px; width: 64px; height: 28px; border: 0; background: none; color: var(--discret); }
 .lecteur__fermer svg { width: 28px; height: 28px; }
 .lecteur__haut { display: flex; justify-content: center; padding: 8px 0 22px; }
+/* Le bandeau « Joue sur » (maquette du 30 nov.) : où ça joue, et qui fait le travail. */
+.lecteur__joue { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 420px; margin: 0 auto 4px; padding: 8px 12px; border: 0; border-radius: 12px; background: var(--surface); color: var(--texte); text-align: left; }
+.lecteur__joue-icone svg { width: 20px; height: 20px; display: block; color: var(--accent-lisible); }
+.lecteur__joue-textes { flex: 1; min-width: 0; }
+.lecteur__joue b { display: block; font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lecteur__joue small { display: block; color: var(--discret); font-size: 0.75rem; }
+.lecteur__joue > svg { width: 16px; height: 16px; color: var(--discret); flex: none; }
+/* Un film sur ce téléphone : à la place de la jaquette, en 16:9. */
+.lecteur__video { position: relative; width: 100%; max-width: 560px; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; box-shadow: 0 14px 36px rgb(0 0 0 / 0.32); }
+.lecteur__video-media, .lecteur__video .media-ici { width: 100%; height: 100%; margin: 0; border-radius: 0; }
+.lecteur__video .media-ici { object-fit: contain; display: block; }
+.lecteur__plein { position: absolute; top: 8px; right: 8px; width: 40px; height: 40px; border: 0; border-radius: 10px; background: rgb(0 0 0 / 0.45); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
+.lecteur__plein svg { width: 20px; height: 20px; }
+/* Sous-titres et langue, sous l'image. */
+.lecteur__pistes { display: flex; gap: 8px; margin: 0 0 14px; }
+.lecteur__piste { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border: 0; border-radius: 999px; background: var(--surface); color: var(--texte); font-weight: 600; font-size: 0.82rem; min-width: 0; }
+.lecteur__piste svg { width: 18px; height: 18px; flex: none; }
+.lecteur__piste small { color: var(--discret); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 96px; }
+.volume__qui { text-align: center; font-size: 0.72rem; color: var(--discret); margin: 4px 0 0; }
+.lecteur__rendre { display: block; width: 100%; min-height: 44px; margin-top: 12px; border: 0; border-radius: 999px; background: var(--surface); color: var(--accent-lisible); font-weight: 650; }
+/* Les feuilles du lecteur : « Écouter sur », « Sous-titres et langue ». */
+.voile { position: fixed; inset: 0; z-index: 8; background: rgb(0 0 0 / 0.38); }
+.feuille { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; max-height: 85vh; overflow-y: auto; background: var(--fond); border-radius: 18px 18px 0 0; padding: 4px 16px calc(18px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 30px rgb(0 0 0 / 0.2); }
+.feuille__poignee { display: block; margin: 0 auto 4px; width: 64px; height: 24px; border: 0; background: none; padding: 0; }
+.feuille__poignee::before { content: ''; display: block; width: 40px; height: 5px; margin: auto; border-radius: 3px; background: var(--discret); opacity: 0.5; }
+.feuille__titre { margin: 2px 0 6px; font-size: 1.06rem; }
+.groupe { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--discret); font-weight: 650; margin: 14px 4px 6px; }
+.liste-choix { background: var(--surface); border-radius: var(--rayon); padding: 0 12px; }
+.liste-choix .appareil:last-child { border-bottom: 0; }
+.appareil small { display: block; color: var(--discret); font-size: 0.75rem; font-weight: 400; }
+.appareil[disabled] { opacity: 0.45; }
+.aide { font-size: 0.75rem; color: var(--discret); margin: 8px 4px 0; }
+.feuille .bouton--doux { margin-top: 8px; }
 .lecteur__image { width: min(84vw, 360px); aspect-ratio: 1; border-radius: 12px; object-fit: cover; background: var(--surface-2); box-shadow: 0 18px 44px rgb(0 0 0 / 0.3); transition: transform 0.3s ease; }
 body[data-pause="true"] .lecteur__image { transform: scale(0.86); }
 .lecteur__bas { max-width: 420px; margin: 0 auto; }
@@ -271,7 +310,8 @@ a.bouton { text-decoration: none; display: inline-block; }
 /* Paysage sur un téléphone : le lecteur plein écran tient sans défiler. */
 @media (orientation: landscape) and (max-height: 500px) {
   .lecteur.ouvert { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 24px; align-items: center; padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)); }
-  .lecteur__fermer { grid-column: 1 / -1; margin-bottom: 0; }
+  .lecteur__fermer, .lecteur__joue { grid-column: 1 / -1; margin-bottom: 0; }
+  .lecteur__video { width: min(56vw, 120vh); }
   .lecteur__haut { padding: 0; }
   .lecteur__image { width: min(60vh, 40vw); }
   .lecteur__bas { max-width: none; width: 100%; }
