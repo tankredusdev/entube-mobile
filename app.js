@@ -775,7 +775,7 @@ function codecsDe(o) {
  * Lit le film `id` en morceaux dans `media`, à partir de `position`. Garde ~30 s d'avance, oublie ce qui est loin
  * derrière (la mémoire du téléphone), suit les sauts. `signaler(message)` : une erreur à montrer.
  */
-async function lireEnMorceaux(media, id, position, signaler, audio) {
+async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
   const d = await api('/api/v1/video/' + encodeURIComponent(id), { methode: 'POST', corps: { audio: audio || 0 } })
   const ms = new MSE()
   // ManagedMediaSource (iPhone) le demande ; AirPlay ne saurait de toute façon pas lire ces morceaux.
@@ -830,13 +830,13 @@ async function lireEnMorceaux(media, id, position, signaler, audio) {
       if (g !== generation) setTimeout(pomper, 0)
     }
   }
-  media.addEventListener('timeupdate', pomper)
+  media.addEventListener('timeupdate', pomper, { signal })
   media.addEventListener('seeking', () => {
     if (avance() > 0) return
     generation++
     suivant = Math.max(0, Math.floor(media.currentTime / d.segment))
     setTimeout(pomper, 0)
-  })
+  }, { signal })
   ms.addEventListener('startstreaming', pomper)
   pomper()
   return d
@@ -1397,8 +1397,48 @@ const ici = { media: null, id: null, titre: '', artiste: '', rang: -1, file: [],
 const volumeFixe = (() => { try { const a = document.createElement('audio'); a.volume = 0.5; return a.volume !== 0.5 } catch (e) { return true } })()
 const surTelephone = () => !!ici.media
 
+/**
+ * Les deux lecteurs du téléphone (son, image), créés une fois et réutilisés. L'iPhone ne laisse démarrer un
+ * lecteur que pendant un geste : un lecteur neuf, créé après les échanges avec le PC, restait muet (« Touchez
+ * Lecture pour démarrer » ; les films ne partaient pas — retour du 1er déc.). Chacun joue donc un instant de
+ * silence dès le toucher (`deverrouillerLecteurs`, au début de `passerIci`, encore dans le geste) ; il peut
+ * ensuite jouer sans geste, morceau suivant compris.
+ */
+const LECTEURS = { audio: null, video: null }
+function lecteurDe(video) {
+  const k = video ? 'video' : 'audio'
+  if (!LECTEURS[k]) LECTEURS[k] = el(k, { playsinline: true, preload: 'auto', class: 'media-ici' })
+  return LECTEURS[k]
+}
+let urlSilence = null
+/** Un dixième de seconde de silence (WAV), en mémoire : de quoi « ouvrir » un lecteur. */
+function silence() {
+  const n = 4410
+  const b = new ArrayBuffer(44 + n * 2)
+  const v = new DataView(b)
+  const ecrire = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)) }
+  ecrire(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); ecrire(8, 'WAVE'); ecrire(12, 'fmt ')
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 44100, true)
+  v.setUint32(28, 88200, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); ecrire(36, 'data'); v.setUint32(40, n * 2, true)
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }))
+}
+function deverrouillerLecteurs() {
+  for (const video of [false, true]) {
+    const m = lecteurDe(video)
+    if (m._ouvert || ici.media === m) continue
+    urlSilence = urlSilence || silence()
+    m.src = urlSilence
+    const p = m.play()
+    m._ouvert = true
+    // Le silence s'arrête de lui-même ; s'il joue encore quand la vraie lecture arrive, il est remplacé.
+    if (p) p.then(() => { if (m.src === urlSilence) { m.pause(); m.removeAttribute('src') } }).catch(() => { m._ouvert = false })
+  }
+}
+
 /** Passe la lecture sur ce téléphone : ce morceau (ou un autre de la file), à cette position. */
 async function passerIci(id, position, rang, fileDonnee, options = {}) {
+  // Encore dans le geste qui a lancé la lecture : les lecteurs s'ouvrent (iPhone).
+  deverrouillerLecteurs()
   const file = fileDonnee || (lecteur && lecteur.file) || ici.file || []
   // On a choisi ce téléphone : le PC se tait tout de suite, sans attendre que le téléphone ait chargé (avant, le
   // PC continuait tant que le chargement durait, et pour de bon si le téléphone échouait).
@@ -1427,22 +1467,37 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
     const enMemoire = morceaux || String(url).startsWith('blob:')
     // AirPlay demande une adresse que l'appareil lit lui-même : pas avec un média venu en mémoire (essai réel :
     // l'ampli trouvé, pas de son). Ces fois-là, l'ampli se choisit dans « Écouter sur » (le PC le sert).
-    const media = el(video ? 'video' : 'audio', { playsinline: true, preload: 'auto', 'x-webkit-airplay': enMemoire ? 'deny' : 'allow', class: 'media-ici' })
+    const media = lecteurDe(video)
+    // Le lecteur repart à neuf : les écouteurs de la lecture précédente s'en vont, ses pistes et ses marques aussi.
+    if (ici.abandon) ici.abandon.abort()
+    const ab = new AbortController()
+    ici.abandon = ab
+    const o = { signal: ab.signal }
+    const une = { once: true, signal: ab.signal }
+    media.pause()
+    if (String(media.src).startsWith('blob:') && media.src !== urlSilence) URL.revokeObjectURL(media.src)
+    for (const t of media.querySelectorAll('track')) t.remove()
+    delete media.dataset.morceaux
+    delete media.dataset.trop
+    media.disableRemotePlayback = false
+    media.setAttribute('x-webkit-airplay', enMemoire ? 'deny' : 'allow')
     media.dataset.tunnel = m.url
     if (!morceaux) poserSousTitres(media, m.pistes, m.soustitres)
-    if (position > 0 && !morceaux) media.addEventListener('loadedmetadata', () => { media.currentTime = position }, { once: true })
+    if (position > 0 && !morceaux) media.addEventListener('loadedmetadata', () => { media.currentTime = position }, une)
     // Le PC se tait dès que le téléphone joue vraiment (pas avant : rien ne se coupe si le téléphone échoue).
-    media.addEventListener('playing', () => commande({ action: 'pauseSeule' }), { once: true })
-    for (const ev of ['play', 'pause', 'timeupdate', 'durationchange']) media.addEventListener(ev, majLecteur)
-    media.addEventListener('timeupdate', () => garderReprise(false))
-    media.addEventListener('pause', () => garderReprise(true))
+    media.addEventListener('playing', () => commande({ action: 'pauseSeule' }), une)
+    for (const ev of ['play', 'pause', 'timeupdate', 'durationchange']) media.addEventListener(ev, majLecteur, o)
+    media.addEventListener('timeupdate', () => garderReprise(false), o)
+    media.addEventListener('pause', () => garderReprise(true), o)
     // Une écoute faite ici rejoint les « Écoutés récemment » du PC (tous les téléphones les voient).
-    media.addEventListener('playing', () => api('/api/v1/recents', { methode: 'POST', corps: { id } }).catch(() => null), { once: true })
-    media.addEventListener('ended', () => { if (ici.rang + 1 >= ici.file.length) { ecrireLocal(REPRISE_CLE, null); signalerIci('fini', id) } sauterIci(1) })
+    media.addEventListener('playing', () => api('/api/v1/recents', { methode: 'POST', corps: { id } }).catch(() => null), une)
+    media.addEventListener('ended', () => { if (ici.rang + 1 >= ici.file.length) { ecrireLocal(REPRISE_CLE, null); signalerIci('fini', id) } sauterIci(1) }, o)
     // Le PC sait toujours qui joue : ce téléphone prend la main en jouant, la garde en pause.
-    media.addEventListener('playing', () => signalerIci('joue', id))
-    media.addEventListener('pause', () => { if (ici.media === media) signalerIci('pause', id) })
+    media.addEventListener('playing', () => signalerIci('joue', id), o)
+    media.addEventListener('pause', () => { if (ici.media === media) signalerIci('pause', id) }, o)
     media.addEventListener('error', async () => {
+      // Le silence d'ouverture n'est pas une erreur de lecture.
+      if (media.src === urlSilence || !media.getAttribute('src')) return
       if (media.dataset.morceaux) { ici.info = T('fiche.formatIci'); majLecteur(); return formatIllisible(id) }
       if (await secoursLecture(media, position)) return
       // Trop gros pour venir en entier : le dire (ce n'est pas le format) ; sinon, le format.
@@ -1450,28 +1505,30 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
       ici.info = T('fiche.formatIci')
       majLecteur()
       formatIllisible(id)
-    })
+    }, o)
     // AirPlay (Safari) : un appareil est-il là ? le son y part-il ? Une liaison perdue met en pause : le son
     // ne revient pas en silence dans le haut-parleur du téléphone.
     if (window.WebKitPlaybackTargetAvailabilityEvent) {
-      media.addEventListener('webkitplaybacktargetavailabilitychanged', (ev) => { ici.airplayDispo = ev.availability === 'available'; majSortie() })
+      media.addEventListener('webkitplaybacktargetavailabilitychanged', (ev) => { ici.airplayDispo = ev.availability === 'available'; majSortie() }, o)
       media.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', () => {
         const avant = ici.airplay
         ici.airplay = !!media.webkitCurrentPlaybackTargetIsWireless
         if (avant && !ici.airplay) { media.pause(); ici.info = T('ici.airplayPerdu') }
         majSortie()
-      })
+      }, o)
     }
-    // Android (Chrome) : la lecture à distance officielle, s'il y en a une.
-    if (media.remote && media.remote.watchAvailability) {
+    // Android (Chrome) : la lecture à distance officielle, s'il y en a une (surveillée une fois par lecteur).
+    if (media.remote && media.remote.watchAvailability && !media._distante) {
+      media._distante = true
       media.remote.watchAvailability((dispo) => { ici.distanteDispo = dispo; majSortie() }).catch(() => { ici.distanteDispo = false })
     }
-    if (ancien) { if (ancien.src.startsWith('blob:')) URL.revokeObjectURL(ancien.src); ancien.pause(); ancien.removeAttribute('src'); ancien.load() }
+    // L'autre lecteur (le son quand vient un film, ou l'inverse) se tait.
+    if (ancien && ancien !== media) { if (ancien.src.startsWith('blob:') && ancien.src !== urlSilence) URL.revokeObjectURL(ancien.src); ancien.pause(); ancien.removeAttribute('src'); ancien.load() }
     if (morceaux) {
       // Le lecteur se monte d'abord (la page le montre), puis les morceaux arrivent.
       L.iciLecteur.replaceChildren(media)
       L.iciLecteur.hidden = false
-      const d = await lireEnMorceaux(media, id, position, (msg) => { ici.info = msg; majLecteur() }, options.audio || 0)
+      const d = await lireEnMorceaux(media, id, position, (msg) => { ici.info = msg; majLecteur() }, options.audio || 0, ab.signal)
       m.pistes = d.pistes || m.pistes
       poserSousTitres(media, m.pistes, d.soustitres)
     } else media.src = url
@@ -1558,6 +1615,7 @@ function quitterIci(versPc, sansSignal) {
   ici.media.pause()
   ici.media.removeAttribute('src')
   ici.media.load()
+  if (ici.abandon) { ici.abandon.abort(); ici.abandon = null }
   Object.assign(ici, { media: null, id: null, airplay: false, airplayDispo: false, distanteDispo: false, info: '' })
   L.iciLecteur.replaceChildren()
   majLecteur()
@@ -2245,14 +2303,14 @@ async function molLire(x, ou) {
     choisirSortie('telephone', true)
     const k = Math.max(0, ids.indexOf(id))
     await passerIci(ids[k], 0, k, ids.map((i) => connus.get(i) || { id: i }))
-    // Un film sur ce téléphone : l'image est dans le lecteur plein écran, ouvert par-dessus la molette.
-    if (ici.media && ici.media.tagName === 'VIDEO') return ouvrirLecteur()
   } else if (ou === 'pc' || ou) {
     choisirSortie('pc', true)
     if (surTelephone()) quitterIci(false, true)
     await commande({ action: 'lire', ids, depuis: id })
     if (ou !== 'pc') setTimeout(() => commande({ action: 'diffuser', appareil: ou }), 400)
   } else await lire(ids, id)
+  // Un film sur ce téléphone : l'image est dans le lecteur plein écran, ouvert par-dessus la molette.
+  if (surTelephone() && ici.media.tagName === 'VIDEO') ouvrirLecteur()
   molOuvrir({ type: 'lecture' })
 }
 

@@ -286,9 +286,9 @@
   }
   const textesGardes = () => { try { return JSON.parse(localStorage.getItem(CLE_TEXTES) || 'null') } catch (e) { return null } }
   let textesPublies = null
-  const textesDeLaPage = async () => {
+  const textesDeLaPage = async (langue) => {
     if (!textesPublies) textesPublies = await origFetch(BASE + 'textes.json').then((r) => r.json()).catch(() => ({}))
-    const l = (navigator.language || 'fr').slice(0, 2)
+    const l = langue || (navigator.language || 'fr').slice(0, 2)
     return { langue: textesPublies[l] ? l : 'fr', textes: textesPublies[l] || textesPublies.fr || {} }
   }
 
@@ -300,9 +300,13 @@
     const methode = (o.method || (req && req.method) || 'GET').toUpperCase()
     const entetes = new Headers(o.headers || (req && req.headers) || {})
     const cible = cibleDe(u)
-    // Les textes : ceux du PC, gardés ; sans lui, ceux publiés avec la page.
+    // Les textes : ceux publiés avec la page, et par-dessus ceux du PC (gardés, dans sa langue). Un PC d'une
+    // version plus ancienne que la page n'a pas les textes nouveaux : ceux de la page les complètent (retour du
+    // 1er déc. : « molette.musique » affiché tel quel).
     if (cible === '/api/v1/textes') {
-      const j = textesGardes() || await textesDeLaPage()
+      const pc = textesGardes()
+      const page = await textesDeLaPage(pc && pc.langue)
+      const j = pc && pc.textes ? { langue: pc.langue || page.langue, textes: { ...page.textes, ...pc.textes } } : page
       // Ceux du PC (sa langue, ses textes à jour), pour la prochaine fois — sans faire attendre l'écran.
       if (pcConnu) requete('GET', cible, entetes, null).then((r) => new Response(r.corps).json()).then((x) => {
         try { localStorage.setItem(CLE_TEXTES, JSON.stringify(x)) } catch (e) { /* plein */ }
