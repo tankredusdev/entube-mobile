@@ -650,3 +650,22 @@ body:not(.lecteur-ouvert) .voile { bottom: calc(var(--nav) + env(safe-area-inset
   body.avec-mini main { padding-bottom: calc(var(--mini) + 32px); }
   body.colonne main { padding-bottom: 32px; }
 }
+
+/* Ce qui est sur ce téléphone (demande du 2 déc.) : une petite marque ↓ sur la ligne, la piste ou la pochette. */
+.marque-ici { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-lisible); }
+.marque-ici svg { width: 13px; height: 13px; stroke-width: 2.2; }
+.marque-ici--pochette { position: absolute; left: 6px; top: 6px; width: 24px; height: 24px; background: rgb(0 0 0 / 0.55); color: #fff; }
+.marque-ici--pochette svg { width: 14px; height: 14px; }
+.piste .marque-ici { margin-right: 2px; }
+.album-tete__ici { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; font-size: 0.8rem; color: var(--accent-lisible); font-weight: 600; }
+/* Réglages ▸ Téléchargements : par album, chaque album se retire d'un coup. */
+.hl-album { margin: 14px 0 6px; }
+.hl-album__tete { display: flex; align-items: center; gap: 12px; padding-bottom: 4px; }
+.hl-album__image { width: 48px; height: 48px; flex: none; border-radius: 8px; object-fit: cover; background: var(--surface-2); }
+.hl-album__textes { flex: 1; min-width: 0; }
+.hl-album__textes b, .hl-album__textes small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hl-album__textes small { color: var(--discret); font-size: 0.8rem; }
+.hl-album .ligne { min-height: 48px; padding: 6px 0; }
+.hl-num { width: 22px; flex: none; text-align: right; color: var(--discret); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.hors-ligne .bouton--alerte { display: flex; gap: 8px; margin-top: 18px; }
+.hors-ligne .bouton--alerte svg { width: 16px; height: 16px; }

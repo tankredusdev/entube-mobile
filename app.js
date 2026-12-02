@@ -183,6 +183,7 @@ const ICONES = {
   crayon: '<path d="M4 20h4L19.5 8.5l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   paroles: '<path d="M4.5 5.5h15v10H11L6.5 19.5v-4h-2z"/><path d="M8.5 9h7M8.5 12h4"/>',
   minuteur: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 1.5M9.5 2.5h5"/>',
+  corbeille: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/><path d="M10 11v5.5M14 11v5.5"/>',
   synchro: '<path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.5 3.5v3.6h-3.6M6.5 20.5v-3.6h3.6"/>',
 }
 // Les anciens noms (molette, feuilles) gardent leur dessin.
@@ -477,6 +478,28 @@ const melanger = (ids) => {
   for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]] }
   return lire(l)
 }
+// ── Ce qui est sur ce téléphone (demande du 2 déc. : « une petite icône pour le signifier ») ──
+/** Ce titre est-il gardé sur ce téléphone ? */
+const surCeTelephone = (id) => HL.liste.some((e) => e.id === id)
+/** Les titres d'un album gardés sur ce téléphone (même album ; même artiste quand on le connaît des deux côtés). */
+const copiesAlbum = (artiste, album) => HL.liste.filter((e) => e.album && e.album === album && (!artiste || !e.artiste || e.artiste === artiste))
+/** La petite marque ↓ d'un titre ou d'un album gardé sur ce téléphone. */
+const marqueIci = (classe) => el('span', { class: 'marque-ici' + (classe ? ' ' + classe : ''), title: T('biblio.horsLigne'), 'aria-label': T('biblio.horsLigne') }, icone('telecharger'))
+/** Retirer du téléphone un titre, ou tout un album (qui n'est plus gardé à jour). */
+async function retirerDuTelephone(cible) {
+  if (cible.type === 'album') {
+    const copies = copiesAlbum(cible.artiste, cible.album)
+    if (!confirm(T('horsLigne.supprimerAlbumConfirmer', { album: cible.album, n: copies.length }))) return false
+    ecrireLocal(GARDES_CLE, gardes().filter((g) => !(g.artiste === cible.artiste && g.album === cible.album)))
+    for (const e of copies) await supprimerHorsLigne(e.id)
+  } else await supprimerHorsLigne(cible.id)
+  etat(T('actions.retirerIciFait'), true)
+  // La page ouverte (album, liste) se redessine avec ses marques à jour.
+  if (pile.length) montrerPage()
+  else if (vueCourante && VUES[vueCourante]) afficher(vueCourante)
+  return true
+}
+
 /** Peut-on lancer une lecture d'ici (piloter le PC, ou lire sur le téléphone) ? */
 const peutLire = () => !!capacites && (capacites.modules.lecteur || jouerIci())
 
@@ -506,9 +529,9 @@ const boutonLireSur = (faire, grand) => el('button', { class: 'lire-sur' + (gran
 /** Le ⤨ posé sur une grande pochette : lire au hasard. */
 const boutonMelangeSur = (faire) => el('button', { class: 'melange-sur', 'aria-label': T('album.aleatoire'), onclick: (ev) => { ev.stopPropagation(); faire() } }, icone('aleatoire'))
 /** Une tuile qui s'ouvre d'un toucher (ou de la touche Entrée), sans être un bouton : le ▶ qu'elle porte en est un. */
-function tuile(classe, ouvrir, image, titre, detail, lireSur, actions) {
+function tuile(classe, ouvrir, image, titre, detail, lireSur, actions, ici) {
   const t = el('div', { class: 'tuile ' + (classe || ''), role: 'button', tabindex: '0', 'aria-label': titre, onclick: ouvrir, onkeydown: (ev) => { if (ev.key === 'Enter' && ev.target === ev.currentTarget) ouvrir() } },
-    el('div', { class: 'tuile__cadre' }, image, lireSur && peutLire() ? boutonLireSur(lireSur) : null),
+    el('div', { class: 'tuile__cadre' }, image, ici ? marqueIci('marque-ici--pochette') : null, lireSur && peutLire() ? boutonLireSur(lireSur) : null),
     el('b', { texte: titre }), detail ? el('small', { texte: detail }) : null)
   return actions ? appuiLong(t, actions) : t
 }
@@ -521,7 +544,7 @@ function titresAlbum(artiste, album) {
 }
 const lireAlbum = (a, auHasard) => titresAlbum(a.artiste, a.album).then((l) => (auHasard ? melanger : lire)(l.map((x) => x.id))).catch((e) => etat(e.message, false))
 const tuileAlbum = (a) => tuile('', () => ouvrirAlbum(a.artiste, a.album), vignette(a.vignette, 'tuile__image'), a.album, [a.artiste, a.annee].filter(Boolean).join(' · '),
-  () => lireAlbum(a), () => ouvrirActions({ type: 'album', artiste: a.artiste, album: a.album }))
+  () => lireAlbum(a), () => ouvrirActions({ type: 'album', artiste: a.artiste, album: a.album }), copiesAlbum(a.artiste, a.album).length > 0)
 /** Une tuile de titre ou de film : ▶ lit (avec la suite de `liste`) ; la toucher ouvre sa fiche. */
 function tuileTitre(e, liste) {
   connaitre(liste || [e])
@@ -530,7 +553,7 @@ function tuileTitre(e, liste) {
   const vu = video && r && r.id === e.id && r.duree ? Math.min(100, Math.round((r.position / r.duree) * 100)) : 0
   const image = el('div', { class: 'tuile__image-zone' }, vignette(e.vignette ? e.id : null, 'tuile__image' + (video ? ' tuile__image--video' : '')), vu ? el('span', { class: 'tuile__vu' }, el('i', { style: 'width:' + vu + '%' })) : null)
   return tuile(video ? 'tuile--video' : '', () => ouvrirFiche(e.id), image, e.titre || '—', video ? [e.annee, e.duree ? duree(e.duree) : null].filter(Boolean).join(' · ') : e.artiste || '',
-    () => lire((liste || [e]).map((x) => x.id), e.id), () => ouvrirActions({ type: 'titre', ...e }))
+    () => lire((liste || [e]).map((x) => x.id), e.id), () => ouvrirActions({ type: 'titre', ...e }), surCeTelephone(e.id))
 }
 
 /** Une ligne de titre : pochette, titre, artiste · album ; un toucher le lit (avec la suite de `liste`), ⋯ ouvre ses actions. */
@@ -539,7 +562,8 @@ function ligne(e, liste) {
   const actions = () => ouvrirActions({ type: 'titre', ...e })
   return el('li', {}, appuiLong(el('button', { class: 'ligne', onclick: () => (liste && peutLire() ? lire(liste.map((x) => x.id), e.id) : ouvrirFiche(e.id)) },
     vignette(e.vignette ? e.id : null, e.genre === 'video' ? 'vignette vignette--video' : 'vignette'),
-    el('span', {}, el('b', { texte: e.titre || '—' }), el('small', { texte: [e.artiste, e.album, e.annee].filter(Boolean).join(' · ') }))), actions),
+    el('span', {}, el('b', { texte: e.titre || '—' }), el('small', { texte: [e.artiste, e.album, e.annee].filter(Boolean).join(' · ') })),
+    surCeTelephone(e.id) ? marqueIci() : null), actions),
   el('button', { class: 'plus', 'aria-label': T('actions.titre'), onclick: actions }, icone('plus')))
 }
 
@@ -607,7 +631,7 @@ const octets = (n) => (n >= 1e9 ? (n / 1e9).toLocaleString(document.documentElem
 function majHorsLigne() {
   // Au plus quatre fois par seconde : la rubrique se redessine si elle est ouverte.
   if (HL.maj) return
-  HL.maj = setTimeout(() => { HL.maj = null; const c = $('#vue .hors-ligne'); if (c) rendreHorsLigne(c, c.dataset.genre || null) }, 250)
+  HL.maj = setTimeout(() => { HL.maj = null; const c = $('#fiche:not([hidden]) .hors-ligne') || $('#vue .hors-ligne'); if (c) rendreHorsLigne(c, c.dataset.genre || null) }, 250)
 }
 async function dataUrlVignette(id) {
   const b = await fetch('/api/v1/vignette/' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + jeton } }).then((x) => (x.ok ? x.blob() : null)).catch(() => null)
@@ -746,14 +770,38 @@ async function rendreHorsLigne(c, genre) {
       el('span', { class: 'ligne-sharo__texte' }, el('b', { texte: p.titre || '—' }), el('small', { texte: T('horsLigne.coupe', { pct: p.total ? Math.round((p.fait / p.total) * 100) : 0, taille: octets(p.total || 0) }) })),
       capacites && capacites.modules.streaming ? el('button', { class: 'bouton bouton--doux', onclick: async () => { if (!(await reseauPermis(false))) return; telechargerIci([{ ...p }]); rendreHorsLigne(c) }, texte: T('horsLigne.reprendre') }) : null,
       el('button', { class: 'plus', 'aria-label': T('horsLigne.supprimer'), onclick: async () => { await supprimerHorsLigne(p.id); rendreHorsLigne(c) } }, '✕')))) : null,
-    l.length
-      ? el('ul', { class: 'liste' }, l.map((e, i) => el('li', {},
+    ...(l.length ? groupesHorsLigne(l).map((g) => {
+      const e0 = g[0][1]
+      const taille = g.reduce((n, [, e]) => n + (e.taille || 0), 0)
+      return el('section', { class: 'hl-album' },
+        el('div', { class: 'hl-album__tete' },
+          e0.image ? el('img', { class: 'hl-album__image', src: e0.image, alt: '' }) : el('span', { class: 'hl-album__image' }),
+          el('span', { class: 'hl-album__textes' }, el('b', { texte: e0.album || T('horsLigne.sansAlbum') }), el('small', { texte: [e0.album ? e0.artiste : null, T('horsLigne.nTitres', { n: g.length }), octets(taille)].filter(Boolean).join(' · ') })),
+          e0.album ? el('button', { class: 'plus', 'aria-label': T('horsLigne.supprimerAlbum'), title: T('horsLigne.supprimerAlbum'), onclick: async () => { if (await retirerDuTelephone({ type: 'album', artiste: e0.artiste, album: e0.album })) rendreHorsLigne(c, genre) } }, icone('corbeille')) : null),
+        el('ul', { class: 'liste' }, g.map(([i, e]) => el('li', {},
           el('button', { class: 'ligne', onclick: () => passerIci(e.id, 0, i, l) },
-            e.image ? el('img', { class: 'vignette', src: e.image, alt: '' }) : el('span', { class: 'vignette' }),
-            el('span', {}, el('b', { texte: e.titre || '—' }), el('small', { texte: [e.artiste, e.album, octets(e.taille || 0)].filter(Boolean).join(' · ') }))),
-          el('button', { class: 'plus', 'aria-label': T('horsLigne.supprimer'), onclick: async () => { await supprimerHorsLigne(e.id); rendreHorsLigne(c) } }, '✕'))))
-      : enCours.length || coupes.length ? null : el('p', { class: 'discret', texte: T('horsLigne.vide') }),
+            el('span', { class: 'hl-num', texte: e.piste ? String(e.piste) : '·' }),
+            el('span', {}, el('b', { texte: e.titre || '—' }), el('small', { texte: [e.album ? null : e.artiste, octets(e.taille || 0)].filter(Boolean).join(' · ') }))),
+          el('button', { class: 'plus', 'aria-label': T('horsLigne.supprimer'), title: T('horsLigne.supprimer'), onclick: async () => { await supprimerHorsLigne(e.id); rendreHorsLigne(c, genre) } }, icone('fermer'))))))
+    }) : []),
+    !l.length && !enCours.length && !coupes.length ? el('p', { class: 'discret', texte: T('horsLigne.vide') }) : null,
+    l.length && !genre ? el('button', { class: 'bouton bouton--alerte', onclick: async () => {
+      if (!confirm(T('horsLigne.toutSupprimerConfirmer', { n: l.length, taille: octets(total) }))) return
+      ecrireLocal(GARDES_CLE, [])
+      for (const e of l) await supprimerHorsLigne(e.id)
+      rendreHorsLigne(c, genre)
+    } }, icone('corbeille'), T('horsLigne.toutSupprimer')) : null,
   ].filter(Boolean))
+}
+/** Les titres gardés, rangés par album (dans l'ordre de la liste) : `[[rang, élément], …]` par album. */
+function groupesHorsLigne(l) {
+  const m = new Map()
+  l.forEach((e, i) => {
+    const k = e.album ? e.album + '\u0000' + (e.artiste || '') : '\u0001' + i
+    if (!m.has(k)) m.set(k, [])
+    m.get(k).push([i, e])
+  })
+  return [...m.values()]
 }
 /** Le PC ne répond pas, mais des titres sont sur le téléphone : ils restent écoutables. */
 function modeHorsConnexion() {
@@ -1212,7 +1260,8 @@ function rendreReglages(c) {
       ligneReglage('soleil', '#7c3aed', T('reglages.apparence'), null, null, segment),
       capacites.modules.streaming ? ligneReglage('film', 'var(--accent)', T('reglages.qualite'), T('reglages.qualite.' + qualite), () => pageReglage(T('reglages.qualite'), choixQualite)) : null,
       capacites.modules.streaming ? ligneReglage('musique', '#16a34a', T('reglages.sansBlanc'), prefs.sansBlanc ? T('reglages.sansBlancGarde', { s: texteSilence(prefs.silenceGarde) }) : T('reglages.sansBlancNon'), () => pageReglage(T('reglages.sansBlanc'), choixSansBlanc)) : null,
-      ligneReglage('disque', '#f59e0b', T('donnees.titre'), T('horsLigne.resume', { n: HL.liste.length, taille: octets(HL.liste.reduce((n, e) => n + (e.taille || 0), 0)) }), () => pageReglage(T('donnees.titre'), carteDonnees, () => { const d = el('div', { class: 'hors-ligne' }); rendreHorsLigne(d); return d }))),
+      ligneReglage('telecharger', '#0ea5e9', T('reglages.telechargements'), T('horsLigne.resume', { n: HL.liste.length, taille: octets(HL.liste.reduce((n, e) => n + (e.taille || 0), 0)) }), () => pageReglage(T('reglages.telechargements'), () => { const d = el('div', { class: 'hors-ligne' }); rendreHorsLigne(d); return d })),
+      ligneReglage('disque', '#f59e0b', T('donnees.titre'), null, () => pageReglage(T('donnees.titre'), carteDonnees))),
     el('div', { class: 'groupe-reglages' },
       installee() ? null : ligneReglage('installer', '#475569', T('installer.titre'), null, () => pageReglage(T('installer.titre'), carteInstallation)),
       ligneReglage('info', '#475569', T('reglages.diagnostic'), null, () => pageReglage(T('reglages.diagnostic'), carteDiagnostic)),
@@ -1517,11 +1566,13 @@ async function rendreAlbum(c, artiste, nom) {
       el('div', { class: 'album-tete__textes' },
         el('h1', { class: 'album-tete__titre', texte: nom }),
         el('button', { class: 'lien album-tete__artiste', onclick: () => ouvrirArtiste(artiste), texte: artiste }),
-        el('p', { class: 'discret', texte: [titres[0] && titres[0].annee, T('album.duree', { n: titres.length, duree: duree(total) })].filter(Boolean).join(' · ') }))),
+        el('p', { class: 'discret', texte: [titres[0] && titres[0].annee, T('album.duree', { n: titres.length, duree: duree(total) })].filter(Boolean).join(' · ') }),
+        titres.some((x) => surCeTelephone(x.id)) ? el('p', { class: 'album-tete__ici' }, marqueIci(), T('album.nIci', { n: titres.filter((x) => surCeTelephone(x.id)).length })) : null)),
     actionsDe({ type: 'album', artiste, album: nom }, titres),
     el('ol', { class: 'pistes' }, titres.map((x, i) => el('li', {}, appuiLong(el('button', { class: 'piste', 'data-id': x.id, onclick: () => (peutLire() ? lire(ids, x.id) : ouvrirFiche(x.id)) },
       el('span', { class: 'piste__num', texte: (plusieursDisques && x.disque ? x.disque + '-' : '') + (x.piste || i + 1) }),
       el('span', { class: 'piste__titre' }, el('b', { texte: x.titre || '—' }), x.artiste && x.artiste !== artiste ? el('small', { texte: x.artiste }) : null),
+      surCeTelephone(x.id) ? marqueIci() : null,
       el('span', { class: 'piste__duree', texte: duree(x.duree) })), () => ouvrirActions({ type: 'titre', ...x, album: x.album || nom })),
     el('button', { class: 'plus', 'aria-label': T('actions.titre'), onclick: () => ouvrirActions({ type: 'titre', ...x, album: x.album || nom }) }, icone('plus')))))].filter(Boolean))
   majEnLecture()
@@ -1556,6 +1607,10 @@ function listeActions(cible, titres) {
     } })
   } else if (m.streaming && !album && cible.genre !== 'video' && !HL.liste.some((x) => x.id === cible.id)) {
     l.push({ ic: 'telecharger', texte: T('actions.garder'), faire: async () => { if (await demanderIci([{ id: cible.id, titre: cible.titre, artiste: cible.artiste, album: cible.album, piste: cible.piste, duree: cible.duree, vignette: cible.vignette }])) fait(T('horsLigne.lance')) } })
+  }
+  // Déjà sur ce téléphone (le titre, ou des titres de l'album) : l'en retirer.
+  if (album ? copiesAlbum(cible.artiste, cible.album).length > 0 : surCeTelephone(cible.id)) {
+    l.push({ ic: 'corbeille', texte: T('actions.retirerIci'), faire: async () => { fermerFeuille(); await retirerDuTelephone(cible) } })
   }
   if (!album && m.edition) l.push({ ic: 'coeur', texte: T('fiche.favori'), faire: () => api('/api/v1/favori/' + encodeURIComponent(cible.id), { methode: 'POST', corps: {} }).then(() => fait(T('fiche.favoriFait')), echec) })
   // Sharo partage un album ou un artiste : pour un morceau, son album.
@@ -1741,8 +1796,15 @@ function silence() {
   v.setUint32(28, 88200, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); ecrire(36, 'data'); v.setUint32(40, n * 2, true)
   return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }))
 }
-function deverrouillerLecteurs() {
-  for (const video of [false, true]) {
+/**
+ * `pourVideo` : ouvrir aussi le lecteur d'image (un film, ou on ne sait pas encore). Pour une musique, seul le lecteur
+ * de son s'ouvre : sur iPhone, le dernier lecteur à jouer prend l'écran verrouillé, et le silence du lecteur d'image
+ * le lui volait (retour du 2 déc. : « l'app n'apparaît plus comme lecteur, pas de lockscreen »).
+ */
+function deverrouillerLecteurs(pourVideo = true) {
+  // Safari 17 : une session audio « lecture » (le son continue écran verrouillé, et l'iPhone montre le lecteur).
+  try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback' } catch (e) { /* plus ancien */ }
+  for (const video of pourVideo ? [false, true] : [false]) {
     const m = lecteurDe(video)
     if (m._ouvert || ici.media === m) continue
     urlSilence = urlSilence || silence()
@@ -1763,11 +1825,12 @@ let lectureNumero = 0
 
 /** Passe la lecture sur ce téléphone : ce morceau (ou un autre de la file), à cette position. */
 async function passerIci(id, position, rang, fileDonnee, options = {}) {
-  // Encore dans le geste qui a lancé la lecture : les lecteurs s'ouvrent (iPhone).
-  deverrouillerLecteurs()
+  const file = fileDonnee || (lecteur && lecteur.file) || ici.file || []
+  // Encore dans le geste qui a lancé la lecture : les lecteurs s'ouvrent (iPhone) — celui d'image seulement pour un film.
+  const genreConnu = (file.find((x) => x.id === id) || connus.get(id) || {}).genre
+  deverrouillerLecteurs(genreConnu !== 'audio')
   const numero = ++lectureNumero
   const depassee = () => numero !== lectureNumero
-  const file = fileDonnee || (lecteur && lecteur.file) || ici.file || []
   // On a choisi ce téléphone : le PC se tait tout de suite, sans attendre que le téléphone ait chargé (avant, le
   // PC continuait tant que le chargement durait, et pour de bon si le téléphone échouait).
   if (lecteur && lecteur.id && !lecteur.enPause) commande({ action: 'pauseSeule' })
@@ -1860,6 +1923,9 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
     if (!video) ecoute('timeupdate', () => surveillerFinIci(media, id, finir), o)
     // Le PC sait toujours qui joue : ce téléphone prend la main en jouant, la garde en pause.
     ecoute('playing', () => signalerIci('joue', id), o)
+    // L'écran verrouillé : le titre et la jaquette sont redonnés au système une fois le son vraiment parti (posés
+    // avant, pendant le chargement, l'iPhone pouvait les ignorer).
+    ecoute('playing', () => { sessionId = null; majSessionMedia(etatAffiche()) }, o)
     ecoute('pause', () => { if (ici.media === media) signalerIci('pause', id) }, o)
     ecoute('error', async () => {
       // Le silence d'ouverture n'est pas une erreur de lecture.
