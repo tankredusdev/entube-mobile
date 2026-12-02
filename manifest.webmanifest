@@ -4,7 +4,6 @@
   "short_name": "ENTUBE",
   "description": "Votre bibliothèque EnTube et sa télécommande, sur le téléphone.",
   "lang": "fr",
-  "start_url": "./?app=1",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",

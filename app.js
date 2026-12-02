@@ -922,8 +922,13 @@ function codecsDe(o) {
 const QUALITES = ['basse', 'moyenne', 'haute', 'source']
 async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
   const chemin = window.EntubePorte ? await window.EntubePorte.chemin().catch(() => null) : 'maison'
-  let qualite = chemin === 'distance' ? 'moyenne' : 'source'
-  const d = await api('/api/v1/video/' + encodeURIComponent(id), { methode: 'POST', corps: { audio: audio || 0, qualite } })
+  // Réglages ▸ Qualité loin de la maison : un plafond, par Internet seulement.
+  const plafond = chemin === 'distance' && prefs.qualite && prefs.qualite !== 'auto' ? Math.max(0, QUALITES.indexOf(prefs.qualite)) : QUALITES.length - 1
+  // Démarrer vite (retour du 2 déc. : « très lent à démarrer ») : loin de la maison, le premier morceau vient en
+  // basse qualité (deux fois plus léger), puis l'image remonte dès que la liaison le permet.
+  let qualite = QUALITES[Math.min(plafond, QUALITES.indexOf(chemin === 'distance' ? 'basse' : 'source'))]
+  // Le PC prépare ce premier morceau dès cette demande, à la position voulue.
+  const d = await api('/api/v1/video/' + encodeURIComponent(id), { methode: 'POST', corps: { audio: audio || 0, qualite, position: position || 0 } })
   const abandonnee = () => signal && signal.aborted
   if (abandonnee()) return d
   const ms = new MSE()
@@ -934,6 +939,7 @@ async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
   await new Promise((ok) => ms.addEventListener('sourceopen', ok, { once: true }))
   const CIBLE = 45
   let rapides = 0
+  let demarrage = chemin === 'distance'
   // Le premier morceau d'une série (départ, saut) attend que le PC démarre : il ne compte pas pour la qualité.
   let premier = true
   const charger = async (n) => {
@@ -946,9 +952,10 @@ async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
     if (premier) premier = false
     else if (q === qualite) {
       const k = QUALITES.indexOf(qualite)
-      if (marge < 1.4 && k > 0) { qualite = QUALITES[k - 1]; rapides = 0; etat(T('ici.qualiteBaisse'), true) }
-      else if (marge > 3.5) { if (++rapides >= 4 && k < QUALITES.length - 1) { qualite = QUALITES[k + 1]; rapides = 0 } }
-      else rapides = 0
+      if (marge < 1.4 && k > 0) { qualite = QUALITES[k - 1]; rapides = 0; demarrage = false; etat(T('ici.qualiteBaisse'), true) }
+      // Au démarrage, un seul morceau rapide suffit pour remonter (on est parti exprès en basse qualité).
+      else if (marge > (demarrage ? 2.5 : 3.5)) { if (++rapides >= (demarrage ? 1 : 4) && k < plafond) { qualite = QUALITES[k + 1]; rapides = 0 } }
+      else { rapides = 0; demarrage = false }
     }
     return o
   }
