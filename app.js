@@ -34,7 +34,7 @@ let derniereSynchro = 0
 // ── Préférences de ce téléphone (06_PROPOSITIONS : données mobiles et stockage) ──
 // Gardées sur le téléphone seulement : ce sont ses données et sa place.
 const PREFS_CLE = 'entube.prefs'
-const PREFS_DEFAUT = { wifiSeul: true, limite: 0, enCharge: false, alertes: false, sortie: 'pc', navigation: 'classique' }
+const PREFS_DEFAUT = { wifiSeul: true, limite: 0, enCharge: false, alertes: false, sortie: 'pc', navigation: 'classique', sansBlanc: false, silenceGarde: 0.5 }
 const prefs = (() => { try { return { ...PREFS_DEFAUT, ...JSON.parse(localStorage.getItem(PREFS_CLE) || '{}') } } catch (e) { return { ...PREFS_DEFAUT } } })()
 const garderPrefs = () => { try { localStorage.setItem(PREFS_CLE, JSON.stringify(prefs)) } catch (e) { /* gardé pour cette visite */ } }
 const lireLocal = (cle, defaut) => { try { return JSON.parse(localStorage.getItem(cle) || 'null') ?? defaut } catch (e) { return defaut } }
@@ -446,7 +446,7 @@ function vignette(id, classe) {
 const commande = (corps) => api('/api/v1/lecteur', { methode: 'POST', corps }).catch((e) => (e instanceof NonAutorise ? oublierLocalement(T('appairage.retire')) : etat(e.message, false)))
 // Les titres déjà affichés (titre, artiste) : la file jouée sur le téléphone les montre sans les redemander.
 const connus = new Map()
-const connaitre = (l) => { for (const e of l || []) if (e && e.id) connus.set(e.id, { id: e.id, titre: e.titre, artiste: e.artiste, genre: e.genre }) }
+const connaitre = (l) => { for (const e of l || []) if (e && e.id) connus.set(e.id, { id: e.id, titre: e.titre, artiste: e.artiste, genre: e.genre, album: e.album || (connus.get(e.id) || {}).album }) }
 /**
  * Où joue un titre touché : sur le PC, ou sur ce téléphone quand c'est la sortie choisie (en haut de
  * l'écran, ou dans le lecteur). Sans le droit de piloter le PC mais avec celui de lire ici : ici.
@@ -859,7 +859,10 @@ async function surveillerActivite() {
 setInterval(surveillerActivite, 30000)
 
 // Un média qui vient en entier par la liaison (page publiée, iPhone) : sa progression, en haut de l'écran.
+// La progression d'un média qui vient en entier : seulement pour celui qu'on attend (pas pour le suivant préparé).
+let chargementAttendu = false
 window.addEventListener('entube-chargement', (ev) => {
+  if (!chargementAttendu) return
   const d = ev.detail || {}
   if (d.fini) return etat(T('connecte'), true)
   etat(d.total ? T('ici.chargementPct', { pct: Math.floor((d.fait / d.total) * 100) }) : T('ici.chargement'), true)
@@ -873,7 +876,8 @@ async function secoursLecture(media, position) {
   if (!window.EntubePorte || media.dataset.secours || media.src.startsWith('blob:')) return false
   media.dataset.secours = '1'
   try {
-    const b = await window.EntubePorte.enEntier(media.dataset.tunnel || media.src.replace(location.origin, ''))
+    chargementAttendu = true
+    const b = await window.EntubePorte.enEntier(media.dataset.tunnel || media.src.replace(location.origin, '')).finally(() => { chargementAttendu = false })
     if (!b) { media.dataset.trop = '1'; return false }
     media.addEventListener('loadedmetadata', () => { if (position > 0) media.currentTime = position }, { once: true })
     media.src = b
@@ -1207,6 +1211,7 @@ function rendreReglages(c) {
     el('div', { class: 'groupe-reglages' },
       ligneReglage('soleil', '#7c3aed', T('reglages.apparence'), null, null, segment),
       capacites.modules.streaming ? ligneReglage('film', 'var(--accent)', T('reglages.qualite'), T('reglages.qualite.' + qualite), () => pageReglage(T('reglages.qualite'), choixQualite)) : null,
+      capacites.modules.streaming ? ligneReglage('musique', '#16a34a', T('reglages.sansBlanc'), prefs.sansBlanc ? T('reglages.sansBlancGarde', { s: texteSilence(prefs.silenceGarde) }) : T('reglages.sansBlancNon'), () => pageReglage(T('reglages.sansBlanc'), choixSansBlanc)) : null,
       ligneReglage('disque', '#f59e0b', T('donnees.titre'), T('horsLigne.resume', { n: HL.liste.length, taille: octets(HL.liste.reduce((n, e) => n + (e.taille || 0), 0)) }), () => pageReglage(T('donnees.titre'), carteDonnees, () => { const d = el('div', { class: 'hors-ligne' }); rendreHorsLigne(d); return d }))),
     el('div', { class: 'groupe-reglages' },
       installee() ? null : ligneReglage('installer', '#475569', T('installer.titre'), null, () => pageReglage(T('installer.titre'), carteInstallation)),
@@ -1218,6 +1223,19 @@ function choixQualite() {
   const choix = (q) => el('button', { class: 'appareil', 'aria-current': (prefs.qualite || 'auto') === q ? 'true' : null, onclick: () => { prefs.qualite = q; garderPrefs(); history.back() } },
     el('span', {}, T('reglages.qualite.' + q), el('small', { texte: T('reglages.qualiteDetail.' + q) })), (prefs.qualite || 'auto') === q ? icone('coche') : null)
   return el('div', {}, el('p', { class: 'discret', texte: T('reglages.qualiteAide') }), el('div', { class: 'liste-choix' }, ['auto', 'haute', 'moyenne', 'basse'].map(choix)))
+}
+/** « 0,5 s », ou « aucun » : le silence gardé entre deux morceaux. */
+const texteSilence = (x) => (Number(x) > 0 ? String(x).replace('.', ',') + ' s' : T('reglages.silenceAucun'))
+/**
+ * « Lecture sans blanc » (demande du 2 déc.) : sur ce téléphone, le silence de fin et de début des morceaux se saute,
+ * en gardant celui qu'on choisit ; non : le silence des fichiers est gardé tel quel. Le suivant se prépare d'avance
+ * dans tous les cas.
+ */
+function choixSansBlanc() {
+  const actuel = prefs.sansBlanc ? Number(prefs.silenceGarde ?? 0.5) : null
+  const choix = (v) => el('button', { class: 'appareil', 'aria-current': actuel === v ? 'true' : null, onclick: () => { prefs.sansBlanc = v !== null; if (v !== null) prefs.silenceGarde = v; garderPrefs(); history.back() } },
+    el('span', {}, v === null ? T('reglages.sansBlancNon') : T('reglages.sansBlancGarde', { s: texteSilence(v) }), v === null ? el('small', { texte: T('reglages.sansBlancNonDetail') }) : null), actuel === v ? icone('coche') : null)
+  return el('div', {}, el('p', { class: 'discret', texte: T('reglages.sansBlancAide') }), el('div', { class: 'liste-choix' }, [null, 0, 0.5, 1, 2].map(choix)))
 }
 /** Le diagnostic à copier (sans aucun secret), et le test de rapidité de la liaison. */
 function carteDiagnostic() {
@@ -1762,16 +1780,29 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
     // Un film que le navigateur ne lit pas tel quel (MKV…) : refusé ici, il se lira en morceaux.
     const item_ = file.find((x) => x.id === id)
     let refuse = false
+    // Le suivant, préparé pendant le morceau d'avant : son adresse (et, sur iPhone, le fichier venu en entier) est
+    // déjà là — plus d'attente entre deux morceaux.
+    const pre = local ? null : await prechargeDe(id)
+    if (depassee()) return
+    chargementAttendu = true
     const m = local
       ? { url: URL.createObjectURL(local), genre: (meta && meta.genre) || 'audio', soustitres: [] }
-      : await api('/api/v1/media/' + encodeURIComponent(id), { methode: 'POST', corps: {} }).catch((x) => {
+      : pre ? pre.m : await api('/api/v1/media/' + encodeURIComponent(id), { methode: 'POST', corps: {} }).catch((x) => {
         if (MSE && /format/i.test(x.message) && (!item_ || item_.genre !== 'audio')) { refuse = true; return { genre: 'video', url: null, soustitres: [] } }
         throw x
-      })
+      }).finally(() => { chargementAttendu = false })
+    chargementAttendu = false
     if (depassee()) return
     const video = m.genre === 'video'
-    const url = refuse ? null : await adresseMedia(m)
+    const url = refuse ? null : pre ? pre.url : await adresseMedia(m)
     if (depassee()) return
+    // Lecture sans blanc : le silence du début du morceau sauté (sauf une reprise à une position donnée).
+    const kFile = rang ?? file.findIndex((x) => x.id === id)
+    if (!video && !(position > 0)) {
+      const g = silenceGardeEntre(file[kFile - 1], item_ || connus.get(id))
+      const b = g >= 0 ? BORNES_LUES.get(id) : null
+      if (b && b.debut - g / 2 > 0.15) position = b.debut - g / 2
+    }
     // Une autre langue que la première : seule la lecture en morceaux sait choisir la piste de son.
     const morceaux = !local && (enMorceaux(video, url, refuse) || (video && MSE && options.audio > 0 && capacites && capacites.modules.streaming))
     if (!morceaux && m.trop && !(navigator.serviceWorker && navigator.serviceWorker.controller)) throw new Error(T('ici.tropGros'))
@@ -1814,12 +1845,19 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
     ecoute('pause', () => garderReprise(true), o)
     // Une écoute faite ici rejoint les « Écoutés récemment » du PC (tous les téléphones les voient).
     ecoute('playing', () => api('/api/v1/recents', { methode: 'POST', corps: { id } }).catch(() => null), une)
-    ecoute('ended', () => {
+    let fini = false
+    const finir = () => {
+      if (fini) return
+      fini = true
       // Le minuteur « à la fin du morceau » : la lecture s'arrête là, sans passer au suivant.
-      if (ici.minuteur && ici.minuteur.finMorceau) { ici.minuteur = null; etat(T('minuteur.echu'), true); majLecteur(); return }
+      if (ici.minuteur && ici.minuteur.finMorceau) { ici.minuteur = null; media.pause(); etat(T('minuteur.echu'), true); majLecteur(); return }
       if (ici.rang + 1 >= ici.file.length) { ecrireLocal(REPRISE_CLE, null); signalerIci('fini', id) }
       sauterIci(1)
-    }, o)
+    }
+    ecoute('ended', finir, o)
+    // Le suivant se prépare pendant la fin de celui-ci ; en lecture sans blanc, à la fin du son (silence réglé
+    // gardé), on passe au suivant sans attendre la fin du fichier.
+    if (!video) ecoute('timeupdate', () => surveillerFinIci(media, id, finir), o)
     // Le PC sait toujours qui joue : ce téléphone prend la main en jouant, la garde en pause.
     ecoute('playing', () => signalerIci('joue', id), o)
     ecoute('pause', () => { if (ici.media === media) signalerIci('pause', id) }, o)
@@ -1878,6 +1916,71 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
     // Refusé par le PC (format qu'un téléphone ne lit pas) : proposé sur le PC ; sinon, le message seul.
     if (/format/i.test(x.message)) formatIllisible(id, x.message)
     else etat(x.message, false)
+  }
+}
+
+// ── La lecture sans blanc sur le téléphone (demande du 2 déc.) ──────────────────────────────────────────────
+// Deux choses : le morceau suivant se prépare pendant les 25 dernières secondes de celui-ci (sur iPhone, par la page
+// en ligne, il vient en entier : c'était l'attente entre deux morceaux) ; et, réglage « Lecture sans blanc » allumé,
+// le silence de fin et de début des morceaux se saute (le PC sait où le son commence et finit : `/api/v1/bornes`).
+// Jamais entre deux pistes d'un même album (un live, un album sans coupure : le silence y fait partie de l'œuvre).
+const BORNES = new Map()
+const BORNES_LUES = new Map()
+function bornesDe(id) {
+  if (!id || !capacites || !capacites.modules.bibliotheque) return Promise.resolve(null)
+  if (!BORNES.has(id)) {
+    BORNES.set(id, api('/api/v1/bornes/' + encodeURIComponent(id)).then((b) => { if (b && b.fin) BORNES_LUES.set(id, b); return b }).catch(() => null))
+    if (BORNES.size > 100) { const k = BORNES.keys().next().value; BORNES.delete(k); BORNES_LUES.delete(k) }
+  }
+  return BORNES.get(id)
+}
+const memeAlbum = (a, b) => !!(a && b && a.album && b.album && a.album === b.album && (a.artiste || '') === (b.artiste || ''))
+/** Le silence à garder entre `a` et `b` (en secondes) ; -1 : on ne touche à rien. */
+function silenceGardeEntre(a, b) {
+  if (!prefs.sansBlanc || (a && a.genre === 'video') || (b && b.genre === 'video') || memeAlbum(a, b)) return -1
+  return Math.max(0, Math.min(3, Number(prefs.silenceGarde ?? 0.5)))
+}
+/** Le suivant préparé : `{ id, promesse, pris }` ; la promesse rend `{ m, url }` (adresse, ou fichier venu en entier). */
+let PRECHARGE = { id: null, promesse: null, pris: false }
+function precharger(x) {
+  if (!x || !x.id || PRECHARGE.id === x.id || x.genre === 'video') return
+  // Un suivant préparé puis abandonné (on a sauté ailleurs) : son fichier en mémoire est rendu.
+  const ancien = PRECHARGE
+  if (ancien.promesse && !ancien.pris) ancien.promesse.then((p) => { if (p && String(p.url).startsWith('blob:')) URL.revokeObjectURL(p.url) })
+  PRECHARGE = { id: x.id, pris: false, promesse: (async () => {
+    if (await fichierHorsLigne(x.id)) return null
+    const m = await api('/api/v1/media/' + encodeURIComponent(x.id), { methode: 'POST', corps: {} })
+    if (m.genre === 'video') return null
+    return { m, url: await adresseMedia(m) }
+  })().catch(() => null) }
+  if (prefs.sansBlanc) bornesDe(x.id)
+}
+/** Ce qui a été préparé pour `id`, une seule fois ; `null` sinon. */
+async function prechargeDe(id) {
+  if (PRECHARGE.id !== id || !PRECHARGE.promesse) return null
+  PRECHARGE.pris = true
+  const p = await PRECHARGE.promesse
+  PRECHARGE = { id: null, promesse: null, pris: false }
+  return p
+}
+/** À chaque avancée du morceau sur le téléphone : préparer le suivant, et passer au suivant à la fin du son. */
+function surveillerFinIci(media, id, finir) {
+  if (ici.media !== media || ici.id !== id || media.paused) return
+  const d = media.duration
+  if (!isFinite(d) || d <= 0) return
+  const t = media.currentTime || 0
+  const suivant = ici.file[ici.rang + 1]
+  if (suivant && d - t < 25) precharger(suivant)
+  const g = silenceGardeEntre(ici.file[ici.rang] || connus.get(id), suivant)
+  if (g < 0) return
+  const b = BORNES_LUES.get(id)
+  if (!b) { bornesDe(id); return }
+  const fin = Math.min(d, b.fin + g / 2)
+  if (fin >= d - 0.3) return
+  if (t >= fin) return finir()
+  // Juste avant : un minuteur précis (`timeupdate` ne vient que toutes les 250 ms environ).
+  if (fin - t < 0.6 && !media._finPrevue) {
+    media._finPrevue = setTimeout(() => { media._finPrevue = null; if (ici.media === media && ici.id === id && !media.paused) finir() }, (fin - t) * 1000)
   }
 }
 
