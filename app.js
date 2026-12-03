@@ -34,7 +34,7 @@ let derniereSynchro = 0
 // ── Préférences de ce téléphone (06_PROPOSITIONS : données mobiles et stockage) ──
 // Gardées sur le téléphone seulement : ce sont ses données et sa place.
 const PREFS_CLE = 'entube.prefs'
-const PREFS_DEFAUT = { wifiSeul: true, limite: 0, enCharge: false, alertes: false, sortie: 'pc', navigation: 'classique', sansBlanc: false, silenceGarde: 0.5 }
+const PREFS_DEFAUT = { wifiSeul: true, limite: 0, enCharge: false, alertes: false, sortie: 'pc', navigation: 'classique', sansBlanc: false, silenceGarde: 0.5, parolesTraduites: false, molParoles: false }
 const prefs = (() => { try { return { ...PREFS_DEFAUT, ...JSON.parse(localStorage.getItem(PREFS_CLE) || '{}') } } catch (e) { return { ...PREFS_DEFAUT } } })()
 const garderPrefs = () => { try { localStorage.setItem(PREFS_CLE, JSON.stringify(prefs)) } catch (e) { /* gardé pour cette visite */ } }
 const lireLocal = (cle, defaut) => { try { return JSON.parse(localStorage.getItem(cle) || 'null') ?? defaut } catch (e) { return defaut } }
@@ -182,6 +182,8 @@ const ICONES = {
   clip: '<rect x="2.5" y="5.5" width="13" height="13" rx="2"/><path d="m15.5 10 6-3.5v11l-6-3.5"/>',
   crayon: '<path d="M4 20h4L19.5 8.5l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   paroles: '<path d="M4.5 5.5h15v10H11L6.5 19.5v-4h-2z"/><path d="M8.5 9h7M8.5 12h4"/>',
+  // Sans blanc : deux morceaux qui s'enchaînent, sans silence entre eux.
+  sansBlanc: '<path d="M2.5 12h2l1.8-4.5 2.4 9 2.3-9L13 12h1.5"/><path d="M14.5 12l1.8-4.5 2.4 9 1.8-4.5h1"/>',
   minuteur: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 1.5M9.5 2.5h5"/>',
   corbeille: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/><path d="M10 11v5.5M14 11v5.5"/>',
   synchro: '<path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.5 3.5v3.6h-3.6M6.5 20.5v-3.6h3.6"/>',
@@ -1887,6 +1889,8 @@ let lectureNumero = 0
 /** Passe la lecture sur ce téléphone : ce morceau (ou un autre de la file), à cette position. */
 async function passerIci(id, position, rang, fileDonnee, options = {}) {
   const file = fileDonnee || (lecteur && lecteur.file) || ici.file || []
+  // Une autre liste : elle se joue dans son ordre (l'aléatoire mélangeait la précédente).
+  if (fileDonnee && fileDonnee !== ici.file) { ici.aleatoire = false; ici.ordre = null }
   // Encore dans le geste qui a lancé la lecture : les lecteurs s'ouvrent (iPhone) — celui d'image seulement pour un film.
   const genreConnu = (file.find((x) => x.id === id) || connus.get(id) || {}).genre
   deverrouillerLecteurs(genreConnu !== 'audio')
@@ -2160,6 +2164,34 @@ function sauterIci(sens) {
   passerIci(ici.file[k].id, 0, k, ici.file)
 }
 
+/**
+ * L'aléatoire du téléphone quand il joue lui-même : la suite de la file (après le morceau en cours) est mélangée ;
+ * désactivé, l'ordre d'avant revient, au morceau en cours (ce qui a été ajouté entre-temps reste, à la fin).
+ */
+function basculerAleatoireIci() {
+  const f = ici.file
+  if (!ici.aleatoire) {
+    ici.ordre = f.slice()
+    const suite = f.slice(ici.rang + 1)
+    for (let i = suite.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [suite[i], suite[j]] = [suite[j], suite[i]] }
+    f.splice(ici.rang + 1, suite.length, ...suite)
+    ici.aleatoire = true
+  } else {
+    const courant = f[ici.rang]
+    const dans = new Set(f.map((x) => x.id))
+    const ordre = (ici.ordre || f).filter((x) => dans.has(x.id))
+    const vus = new Set(ordre.map((x) => x.id))
+    ordre.push(...f.filter((x) => !vus.has(x.id)))
+    f.splice(0, f.length, ...ordre)
+    if (courant) ici.rang = Math.max(0, f.findIndex((x) => x.id === courant.id))
+    ici.aleatoire = false
+    ici.ordre = null
+  }
+  if (ici.media) garderReprise(true)
+  majFile(true)
+  majLecteur()
+}
+
 /** Quitte la sortie « Ce téléphone » ; `versPc` : le PC reprend ce morceau à la même position. */
 function quitterIci(versPc, sansSignal) {
   lectureNumero++
@@ -2335,7 +2367,7 @@ function construireLecteur() {
   L.ecoule = el('span')
   L.reste = el('span')
   L.lire = el('button', { class: 'commande commande--grande', 'aria-label': T('lecture.pause'), onclick: basculer })
-  L.aleatoire = el('button', { class: 'commande commande--petite', 'aria-label': T('lecture.aleatoire'), onclick: () => commande({ action: 'aleatoire' }) }, icone('aleatoire'))
+  L.aleatoire = el('button', { class: 'commande commande--petite', 'aria-label': T('lecture.aleatoire'), onclick: () => basculerAleatoire() }, icone('aleatoire'))
   L.repetition = el('button', { class: 'commande commande--petite', 'aria-label': T('lecture.repetition'), onclick: () => commande({ action: 'repetition' }) }, icone('repetition'))
   // Un film : reculer ou avancer de 10 s à la place d'aléatoire et répétition.
   L.recul = el('button', { class: 'commande commande--petite', hidden: true, 'aria-label': T('lecture.reculer'), onclick: () => sauterDe(-10) }, icone('recul'))
@@ -2695,12 +2727,13 @@ function majLecteur() {
     L.volume.value = String(Math.round(v.volume ?? 100))
     dernierVolume = Number(L.volume.value)
   }
-  L.aleatoire.setAttribute('aria-pressed', String(!!v.aleatoire))
+  L.aleatoire.setAttribute('aria-pressed', String(aleatoireActif()))
   L.repetition.setAttribute('aria-pressed', String(!!v.repetition && v.repetition !== 'non'))
   const video = v.genre === 'video' || enVideo()
   const videoIci = tel && !!ici.media && ici.media.tagName === 'VIDEO'
-  // Aléatoire et répétition sont ceux du PC (pas ici) ; un film y saute de 10 s.
-  L.aleatoire.hidden = L.repetition.hidden = tel || video
+  // La répétition est celle du PC (pas ici) ; l'aléatoire, celui de l'endroit qui joue ; un film y saute de 10 s.
+  L.aleatoire.hidden = video
+  L.repetition.hidden = tel || video
   L.recul.hidden = L.avance.hidden = !video
   document.body.classList.toggle('video-ici', videoIci)
   // La scène : le film prend la place de la pochette ; la file, les paroles ou les infos se posent par-dessus.
@@ -2787,6 +2820,12 @@ function majEnLecture() {
  * La file de ce qui joue : celle du téléphone quand il joue lui-même, sinon celle du PC (un extrait de 50 titres
  * autour du morceau en cours : `debut` est le rang, dans toute la file du PC, du premier titre de l'extrait).
  */
+/** L'aléatoire de l'endroit qui joue : celui du téléphone quand il joue lui-même, sinon celui du PC. */
+const aleatoireActif = () => (surTelephone() ? !!ici.aleatoire : !!(lecteur && lecteur.aleatoire))
+function basculerAleatoire() {
+  if (surTelephone()) basculerAleatoireIci()
+  else commande({ action: 'aleatoire' })
+}
 /** Le rang du morceau en cours du PC dans l'extrait de sa file reçu par le téléphone. */
 const rangPc = () => (lecteur ? (lecteur.rang ?? -1) - (lecteur.fileDebut || 0) : -1)
 function fileActive() {
@@ -2924,13 +2963,67 @@ function brancherPoignee(li, poignee, i, min, max) {
 }
 
 // ── Les paroles (maquette v2) : celles du PC (fichier posé à côté, ou gardées par EnTube), la ligne en cours suivie ──
+// Leur traduction (3 déc.) : celle que le PC a gardée (panneau Textes), sinon faite à la demande par son modèle local ;
+// montrée sous chaque ligne, en petit, quand « Traduction » est allumé (réglage gardé sur ce téléphone).
 const PAROLES = new Map()
-function parolesDe(id) {
+const parolesVers = () => (document.documentElement.lang || 'fr').slice(0, 2).toLowerCase()
+function parolesDe(id, frais) {
+  if (frais) PAROLES.delete(id)
   if (!PAROLES.has(id)) {
-    PAROLES.set(id, api('/api/v1/paroles/' + encodeURIComponent(id)).catch((e) => { PAROLES.delete(id); return { erreur: e.message } }))
+    PAROLES.set(id, api('/api/v1/paroles/' + encodeURIComponent(id) + '?vers=' + parolesVers()).catch((e) => { PAROLES.delete(id); return { erreur: e.message } }))
     if (PAROLES.size > 30) PAROLES.delete(PAROLES.keys().next().value)
   }
   return PAROLES.get(id)
+}
+/** La traduction à montrer, ligne pour ligne avec l'original ; `null` si elle est éteinte ou n'existe pas. */
+const traductionMontree = (p) => (prefs.parolesTraduites && p && p.traduction && Array.isArray(p.traduction.lignes) ? p.traduction.lignes : null)
+/** Y a-t-il de quoi traduire : une traduction gardée, ou un original dans une autre langue que celle du téléphone. */
+const parolesTraduisibles = (p) => !!(p && !p.erreur && (p.traduction || p.peutTraduire || (p.de && p.de !== p.vers)))
+
+/** Allumer ou éteindre la traduction ; allumée sans traduction gardée, le PC traduit (s'il le peut). */
+function basculerTraduction(id) {
+  prefs.parolesTraduites = !prefs.parolesTraduites
+  garderPrefs()
+  redessinerParoles()
+  if (prefs.parolesTraduites) demanderTraduction(id)
+}
+async function demanderTraduction(id) {
+  const p = await parolesDe(id)
+  if (p.erreur || p.traduction) return
+  if (p.enCours) return suivreTraduction(id)
+  if (!p.peutTraduire) return
+  try {
+    await api('/api/v1/paroles/' + encodeURIComponent(id) + '/traduire', { methode: 'POST', corps: { vers: parolesVers() } })
+  } catch (e) { return etat(e.message, false) }
+  await parolesDe(id, true)
+  redessinerParoles()
+  suivreTraduction(id)
+}
+/** Le PC traduit : les paroles sont relues toutes les 3 s jusqu'à ce que la traduction soit là (ou ait échoué). */
+function suivreTraduction(id) {
+  clearTimeout(suivreTraduction.m)
+  suivreTraduction.m = setTimeout(async () => {
+    const p = await parolesDe(id, true)
+    if (p.enCours) return suivreTraduction(id)
+    if (p.erreurTraduction) etat(T('paroles.traductionEchec', { raison: p.erreurTraduction }), false)
+    redessinerParoles()
+  }, 3000)
+}
+/** Les paroles (et l'écran de la Molette) se refont : traduction allumée, éteinte ou arrivée. */
+function redessinerParoles() {
+  L.parolesId = null
+  majParoles()
+  if (typeof molMaj === 'function') molMaj(true)
+}
+/** Le bouton « Traduction » en tête des paroles, et ce qui se passe quand elle n'est pas encore là. */
+function barreTraduction(p, id) {
+  if (!parolesTraduisibles(p)) return null
+  const vers = p.traduction ? p.traduction.vers : p.vers
+  const bouton = el('button', { class: 'paroles__traduire', 'aria-pressed': String(!!prefs.parolesTraduites), onclick: () => basculerTraduction(id) },
+    icone('langue'), T('paroles.traduction'), vers ? el('small', { texte: nomLangue(vers) }) : null)
+  let note = null
+  if (prefs.parolesTraduites && !p.traduction) note = el('p', { class: 'discret paroles__note', texte: T(p.enCours ? 'paroles.traductionEnCours' : p.peutTraduire ? 'paroles.traduire' : 'paroles.traduirePc') })
+  return el('div', { class: 'paroles__barre' }, bouton, note)
 }
 let parolesTouchees = 0
 function majParoles() {
@@ -2945,12 +3038,16 @@ function majParoles() {
     parolesDe(id).then((p) => {
       if (L.parolesId !== id) return
       if (p.erreur) return remplir(L.vueParoles, el('p', { class: 'discret', texte: p.erreur }))
+      const trad = traductionMontree(p)
+      const sous = (i) => (trad && trad[i] && trad[i].trim() ? el('small', { class: 'paroles__trad', texte: trad[i] }) : null)
+      const barre = barreTraduction(p, id)
       if (p.datees) {
-        L.parolesLignes = p.lignes.map((x) => ({ ...x, el: el('button', { class: 'paroles__ligne', onclick: () => { const s = x.debut / 1000; if (ici.media) ici.media.currentTime = s; else commande({ action: 'seek', position: s }) } }, x.texte || '♪') }))
-        remplir(L.vueParoles, ...L.parolesLignes.map((x) => x.el))
+        L.parolesLignes = p.lignes.map((x, i) => ({ ...x, el: el('button', { class: 'paroles__ligne', onclick: () => { const s = x.debut / 1000; if (ici.media) ici.media.currentTime = s; else commande({ action: 'seek', position: s }) } }, el('span', { texte: x.texte || '♪' }), sous(i)) }))
+        remplir(L.vueParoles, barre, ...L.parolesLignes.map((x) => x.el))
         L.parolesCourante = -1
         majParoles()
-      } else if (p.texte) remplir(L.vueParoles, el('p', { class: 'paroles__texte', texte: p.texte }))
+      } else if (p.texte && trad) remplir(L.vueParoles, barre, el('div', { class: 'paroles__texte paroles__texte--traduit' }, p.texte.split('\n').map((l, i) => el('p', {}, l.trim() ? l : ' ', sous(i)))))
+      else if (p.texte) remplir(L.vueParoles, barre, el('p', { class: 'paroles__texte', texte: p.texte }))
       else remplir(L.vueParoles, el('p', { class: 'discret paroles__rien', texte: T('paroles.aucune') }))
     })
     return
@@ -3183,12 +3280,58 @@ function construireMolette() {
   MOL.bulle = el('div', { class: 'mol-bulle', role: 'status' })
   MOL.centre = el('button', { class: 'mol-centre', 'aria-label': T('molette.centre') })
   MOL.roue = el('div', { class: 'mol-roue', role: 'group', 'aria-label': T('molette.roue') }, ...reperes, MOL.centre)
+  // En bas de l'écran (3 déc.), comme la ligne d'état d'un baladeur : paroles, aléatoire, sans blanc, file d'attente.
+  MOL.icones = {
+    paroles: molIcone('paroles', T('molette.paroles'), molBasculerParoles),
+    aleatoire: molIcone('aleatoire', T('lecture.aleatoire'), molBasculerAleatoire),
+    sansBlanc: molIcone('sansBlanc', T('molette.sansBlanc'), molBasculerSansBlanc),
+    file: molIcone('file', T('lecture.file'), () => (molNoeud().type === 'file' ? molRevenir() : molOuvrir({ type: 'file', titre: T('lecture.file') }))),
+  }
   MOL.el = el('div', { class: 'molette-app', id: 'moletteApp' },
     // Le retour à la navigation classique et Sharo sont en haut et dans les onglets (maquette v2) : pas ici en double.
-    el('div', { class: 'mol-ecran' }, el('div', { class: 'mol-barre' }, MOL.indicateur, MOL.titre, MOL.ou), MOL.corps, MOL.choixEl, MOL.bulle),
+    // L'écran a l'air d'un petit écran à cristaux liquides (3 déc.) : rétroéclairé, ses lignes de points à peine visibles.
+    el('div', { class: 'mol-ecran mol-ecran--lcd' }, el('div', { class: 'mol-barre' }, MOL.indicateur, MOL.titre, MOL.ou), MOL.corps,
+      el('div', { class: 'mol-icones', role: 'toolbar', 'aria-label': T('molette.icones') }, ...Object.values(MOL.icones)), MOL.choixEl, MOL.bulle),
     MOL.roue)
   document.body.append(MOL.el)
   brancherRoue()
+}
+
+/** Une petite icône de la ligne du bas : allumée (`aria-pressed`) quand ce qu'elle règle est en marche. */
+const molIcone = (nom, libelle, action) => el('button', { class: 'mol-icone', 'aria-label': libelle, title: libelle, onclick: (ev) => { ev.stopPropagation(); molCran(); action() } }, icone(nom))
+function molMajIcones() {
+  const i = MOL.icones
+  if (!i) return
+  const m = (capacites && capacites.modules) || {}
+  i.paroles.setAttribute('aria-pressed', String(!!prefs.molParoles))
+  i.aleatoire.setAttribute('aria-pressed', String(aleatoireActif()))
+  i.sansBlanc.setAttribute('aria-pressed', String(!!prefs.sansBlanc))
+  i.file.setAttribute('aria-pressed', String(molNoeud() && molNoeud().type === 'file'))
+  // Sans blanc ne vaut que pour ce que le téléphone joue lui-même ; la file, pour un endroit qui en a une.
+  i.sansBlanc.hidden = !m.streaming
+  i.file.hidden = !(m.lecteur || surTelephone())
+  i.aleatoire.hidden = !(m.lecteur || surTelephone())
+}
+/** Les paroles sur l'écran « En lecture » : la ligne en cours (et sa traduction), la suivante en retrait. */
+function molBasculerParoles() {
+  prefs.molParoles = !prefs.molParoles
+  garderPrefs()
+  molBulle(T(prefs.molParoles ? 'molette.parolesOui' : 'molette.parolesNon'))
+  if (prefs.molParoles && molNoeud().type !== 'lecture') molOuvrir({ type: 'lecture' })
+  else molDessiner()
+  molMajIcones()
+}
+function molBasculerAleatoire() {
+  const voulu = !aleatoireActif()
+  basculerAleatoire()
+  molBulle(T(voulu ? 'molette.aleatoireOui' : 'molette.aleatoireNon'))
+  setTimeout(molMajIcones, 400)
+}
+function molBasculerSansBlanc() {
+  prefs.sansBlanc = !prefs.sansBlanc
+  garderPrefs()
+  molBulle(T(prefs.sansBlanc ? 'molette.sansBlancOui' : 'molette.sansBlancNon'))
+  molMajIcones()
 }
 
 /** Le menu ouvert, et ses lignes (lues au PC au besoin, gardées pour les rayons qui changent peu). */
@@ -3363,6 +3506,7 @@ async function molDessiner() {
   const n = molNoeud()
   MOL.titre.textContent = n.type === 'racine' ? 'EnTube' : molTitre(n)
   molMajOu()
+  molMajIcones()
   if (n.type === 'lecture') return molDessinerLecture()
   const g = ++MOL.generation
   if (!MOL.corps.querySelector('.mol-liste')) MOL.corps.replaceChildren(el('p', { class: 'mol-attente', texte: T('chargement') }))
@@ -3393,16 +3537,22 @@ async function molDessiner() {
 function molDessinerLecture() {
   const v = etatAffiche()
   if (!v || !v.titre) return MOL.corps.replaceChildren(el('p', { class: 'mol-attente', texte: T('accueil.rien') }))
-  if (!MOL.corps.querySelector('.mol-lecture') || MOL.corps.dataset.id !== String(v.id)) {
-    MOL.corps.dataset.id = String(v.id)
-    MOL.lecture = { image: vignette(v.id, 'mol-pochette'), titre: el('b'), artiste: el('span'), ou: el('span', { class: 'mol-joue' }), barre: el('i'), ecoule: el('span'), reste: el('span'), vol: el('i'), volNombre: el('span') }
+  // Les paroles se montrent pour un morceau seulement (pas pour un film) ; allumées ou éteintes, l'écran se refait.
+  const avecParoles = !!prefs.molParoles && v.genre !== 'video' && !enVideo()
+  const forme = String(v.id) + (avecParoles ? '+paroles' + (prefs.parolesTraduites ? '+trad' : '') : '')
+  if (!MOL.corps.querySelector('.mol-lecture') || MOL.corps.dataset.id !== forme || MOL.refaire) {
+    MOL.refaire = false
+    MOL.corps.dataset.id = forme
+    MOL.lecture = { image: vignette(v.id, 'mol-pochette'), titre: el('b'), artiste: el('span'), ou: el('span', { class: 'mol-joue' }), barre: el('i'), ecoule: el('span'), reste: el('span'), vol: el('i'), volNombre: el('span'), paroles: avecParoles ? el('div', { class: 'mol-paroles', 'aria-live': 'off' }) : null, lignes: null, courante: -2 }
     const x = MOL.lecture
-    MOL.corps.replaceChildren(el('div', { class: 'mol-lecture' },
+    MOL.corps.replaceChildren(el('div', { class: 'mol-lecture' + (avecParoles ? ' mol-lecture--paroles' : '') },
       x.image, el('div', { class: 'mol-lecture__textes' }, x.titre, x.artiste, x.ou),
       el('div', { class: 'mol-progression' }, x.barre), el('div', { class: 'mol-temps' }, x.ecoule, x.reste),
+      x.paroles,
       el('div', { class: 'mol-volume' }, icone('volumeBas'), el('div', { class: 'mol-progression' }, x.vol), x.volNombre),
-      el('p', { class: 'mol-aide', texte: T('molette.aideBasculer') })),
+      avecParoles ? null : el('p', { class: 'mol-aide', texte: T('molette.aideBasculer') })),
       x.infos = el('div', { class: 'mol-infos' }))
+    if (avecParoles) molChargerParoles(v.id)
     brancherGlisserLecture(MOL.corps.firstChild)
     const id = v.id
     infosDe(id).then((e) => { if (e && e.genre === 'video' && MOL.corps.dataset.id === String(id)) x.infos.replaceChildren(blocInfosFilm(e)) })
@@ -3419,6 +3569,42 @@ function molDessinerLecture() {
   const vol = MOL.volume ?? Math.round(v.volume ?? 100)
   x.vol.style.width = vol + '%'
   x.volNombre.textContent = String(vol)
+  if (x.paroles) molMajParoles(p)
+}
+/** Les paroles du morceau, pour l'écran « En lecture » : lignes datées (suivies), sinon le texte, à faire défiler. */
+function molChargerParoles(id) {
+  const x = MOL.lecture
+  x.paroles.replaceChildren(el('span', { class: 'mol-paroles__suite', texte: T('chargement') }))
+  parolesDe(id).then((p) => {
+    if (MOL.lecture !== x) return
+    if (p.erreur || (!p.datees && !p.texte)) return x.paroles.replaceChildren(el('span', { class: 'mol-paroles__suite', texte: p.erreur || T('paroles.aucune') }))
+    const trad = traductionMontree(p)
+    if (p.datees) {
+      x.lignes = p.lignes.map((l, i) => ({ debut: l.debut, texte: l.texte || '♪', trad: trad && trad[i] && trad[i].trim() ? trad[i] : '' }))
+      x.courante = -2
+      const v = etatAffiche()
+      molMajParoles(v ? Math.min(Math.max(1, v.duree || 0), v.position || 0) : 0)
+    } else {
+      x.paroles.classList.add('mol-paroles--texte')
+      x.paroles.replaceChildren(...p.texte.split('\n').map((l, i) => el('p', {}, l.trim() ? l : '\u00a0', trad && trad[i] && trad[i].trim() ? el('small', { texte: trad[i] }) : null)))
+    }
+  })
+}
+/** La ligne en cours (à `p` secondes) en clair, sa traduction dessous, la suivante en retrait. */
+function molMajParoles(p) {
+  const x = MOL.lecture
+  if (!x || !x.lignes) return
+  const t = p * 1000 + 250
+  let k = -1
+  for (let i = 0; i < x.lignes.length && x.lignes[i].debut <= t; i++) k = i
+  if (k === x.courante) return
+  x.courante = k
+  const l = x.lignes[k]
+  const suite = x.lignes[k + 1]
+  x.paroles.replaceChildren(
+    el('b', { class: 'mol-paroles__ligne', texte: l ? l.texte : '♪' }),
+    l && l.trad ? el('span', { class: 'mol-paroles__trad', texte: l.trad }) : null,
+    suite ? el('span', { class: 'mol-paroles__suite', texte: suite.texte }) : null)
 }
 const molOuTexte = () => { const tel = surTelephone(); const dif = !tel && lecteur && lecteur.diffusion; return T(enVideo() ? 'lecture.regardeSur' : 'lecture.joueSur', { ou: tel ? T('ici.ceTelephone') : dif ? dif.nom : T('lecture.cePc') }) }
 function molMajOu() {
@@ -3428,10 +3614,12 @@ function molMajOu() {
   const v = etatAffiche()
   MOL.indicateur.replaceChildren(v && v.titre ? icone(v.enPause ? 'pause' : 'lecture') : '')
 }
-/** L'état du lecteur a changé : l'écran « En lecture » et l'indicateur suivent. */
-function molMaj() {
+/** L'état du lecteur a changé : l'écran « En lecture » et l'indicateur suivent ; `refaire` : l'écran se reconstruit. */
+function molMaj(refaire) {
   if (!MOL.el || MOL.el.hidden) return
+  if (refaire) MOL.refaire = true
   molMajOu()
+  molMajIcones()
   if (molNoeud() && molNoeud().type === 'lecture') molDessinerLecture()
 }
 function molBulle(t) {
@@ -4134,10 +4322,11 @@ async function rendreActiviteSharo(c, h) {
   const m = capacites.modules
   const [fil, prochains] = await Promise.all([m.sharoLire ? sharoAppel('fil').then((r) => r.fil || []).catch(() => []) : [], m.hubs ? prochainsEvenements(h) : []])
   const parties = []
-  if (prochains.length) {
-    parties.push(el('h2', { class: 'titre-section', texte: T('sharo.act.semaine') }))
-    parties.push(...prochains.map((x) => carteSeance(x.hub, x.e, x.s, true)))
-  }
+  // Les hubs où mon rôle peut créer un événement : « Nouvel événement » sous mes rendez-vous (3 déc.).
+  const createurs = sharoEcrit() ? prochains.createurs || [] : []
+  if (prochains.length || createurs.length) parties.push(el('h2', { class: 'titre-section', texte: T('sharo.act.semaine') }))
+  parties.push(...prochains.map((x) => carteSeance(x.hub, x.e, x.s, true)))
+  if (createurs.length) parties.push(el('button', { class: 'bouton bouton--doux agenda-ajout', onclick: () => nouvelEvenementDans(createurs) }, icone('ajouter'), T('sharo.ev.nouveau')))
   if (fil.length) {
     parties.push(el('h2', { class: 'titre-section', texte: T('sharo.act.nouveau') }))
     parties.push(el('ul', { class: 'liste' }, fil.slice(0, 60).map((x) => {
@@ -4154,8 +4343,13 @@ async function rendreActiviteSharo(c, h) {
 async function prochainsEvenements(h) {
   const hubs = ((h || SH.hubs || {}).hubs || []).slice(0, 8)
   const maintenant = Date.now() / 1000
-  const listes = await Promise.all(hubs.map((x) => sharoAppel('evenementsHub', { groupe: x.id }).then((r) => (r.evenements || []).filter((e) => !e.archive).flatMap((e) => seancesEntre(e, maintenant - 3 * 3600, maintenant + 14 * 86400).filter((s) => !s.annule).map((s) => ({ hub: x, e, s })))).catch(() => [])))
-  return listes.flat().sort((a, b) => a.s.quand - b.s.quand).slice(0, 8)
+  const createurs = []
+  const listes = await Promise.all(hubs.map((x) => sharoAppel('evenementsHub', { groupe: x.id }).then((r) => {
+    if (r.peutCreer) createurs.push(x)
+    return (r.evenements || []).filter((e) => !e.archive).flatMap((e) => seancesEntre(e, maintenant - 3 * 3600, maintenant + 14 * 86400).filter((s) => !s.annule).map((s) => ({ hub: x, e, s })))
+  }).catch(() => [])))
+  // Les hubs où je peux créer, dans l'ordre de ma liste.
+  return Object.assign(listes.flat().sort((a, b) => a.s.quand - b.s.quand).slice(0, 8), { createurs: hubs.filter((x) => createurs.includes(x)) })
 }
 
 // ── Les séances d'un événement (dates d'une série, changements une à une) ──
@@ -4290,8 +4484,10 @@ async function rendreUneHub(c, h) {
   const evenements = u.evenements.map((e) => ({ ...e, quand: prochaineSeance(e, maintenant) })).filter((e) => e.quand !== null).sort((a, b) => a.quand - b.quand)
   const parties = []
   const prochain = evenements[0]
+  if (!prochain && u.peutCreer && sharoEcrit()) parties.push(boutonNouvelEvenement(h, true, null))
   if (prochain) {
-    const carte = el('div', { class: 'carte carte-une' }, el('div', { class: 'carte-une__tete' }, icone('agenda'), el('span', { texte: T('sharo.une.prochain') }), el('button', { class: 'lien-doux', onclick: () => { hubOnglet = 'agenda'; montrerOnglet() }, texte: T('sharo.hub.onglet.agenda') + ' ›' })),
+    const carte = el('div', { class: 'carte carte-une' }, el('div', { class: 'carte-une__tete' }, icone('agenda'), el('span', { texte: T('sharo.une.prochain') }), u.peutCreer && sharoEcrit() ? el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': T('sharo.ev.nouveau'), title: T('sharo.ev.nouveau'), onclick: () => ouvrirPage((p) => rendreFormulaireEvenement(p, h, null, null)) }, icone('ajouter')) : null,
+        el('button', { class: 'lien-doux', onclick: () => { hubOnglet = 'agenda'; montrerOnglet() }, texte: T('sharo.hub.onglet.agenda') + ' ›' })),
       el('div', { class: 'carte-seance carte-seance--nue' }, el('span', { class: 'date-pave' }, el('small', { texte: new Date(prochain.quand * 1000).toLocaleDateString(lang(), { weekday: 'short' }) }), el('b', { texte: String(new Date(prochain.quand * 1000).getDate()) })),
         el('span', { class: 'carte-seance__texte' }, el('b', { texte: prochain.titre || '—' }), el('small', { texte: [heureCourte(prochain.quand), prochain.lieu, T('sharo.ev.compte', { oui: prochain.oui || 0, peut: prochain.peutetre || 0 })].filter(Boolean).join(' · ') }))))
     if (sharoEcrit() && prochain.id && !(prochain.limite && prochain.limite < maintenant)) carte.append(choixReponse(prochain.maReponse, (r) => sharoAppel('repondreEvenementHub', { groupe: h.id, evenement: prochain.id, reponse: r })))
@@ -4406,7 +4602,7 @@ async function rendreAgendaHub(c, h) {
       A.mode === 'mois' ? el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': T('sharo.ev.moisApres'), onclick: () => { A.mois = new Date(A.mois.getFullYear(), A.mois.getMonth() + 1, 1); dessiner() } }, icone('droite')) : null,
       sharoEcrit() && r.peutCreer ? el('button', { class: 'tete__bouton', 'aria-label': T('sharo.ev.nouveau'), title: T('sharo.ev.nouveau'), onclick: () => ouvrirPage((p) => rendreFormulaireEvenement(p, h, null, A.jour)) }, icone('ajouter')) : null)
     if (A.mode === 'liste') {
-      return remplir(c, entete, seances.length ? seances.slice(0, 60).map((x) => carteSeance(h, x.e, x.s)) : el('p', { class: 'discret', texte: T('sharo.ev.aucun') }))
+      return remplir(c, entete, seances.length ? seances.slice(0, 60).map((x) => carteSeance(h, x.e, x.s)) : el('p', { class: 'discret', texte: T('sharo.ev.aucun') }), boutonNouvelEvenement(h, r.peutCreer, null))
     }
     // La grille du mois, lundi en tête ; un point par jour occupé (couleur de ma réponse).
     const premier = (A.mois.getDay() + 6) % 7
@@ -4423,9 +4619,25 @@ async function rendreAgendaHub(c, h) {
     const duJour = seances.filter((x) => new Date(x.s.quand * 1000).toDateString() === A.jour.toDateString())
     remplir(c, entete, el('div', { class: 'mois' }, jours.map((j) => el('span', { class: 'mois__nom', texte: j })), cases),
       el('h2', { class: 'titre-section', texte: dateLongue(A.jour.getTime() / 1000) }),
-      duJour.length ? duJour.map((x) => carteSeance(h, x.e, x.s)) : el('p', { class: 'discret', texte: T('sharo.ev.rienCeJour') }))
+      duJour.length ? duJour.map((x) => carteSeance(h, x.e, x.s)) : el('p', { class: 'discret', texte: T('sharo.ev.rienCeJour') }),
+      boutonNouvelEvenement(h, r.peutCreer, A.jour))
   }
   dessiner()
+}
+/**
+ * Ajouter un événement (3 déc.) : un vrai bouton sous l'agenda, pour le jour choisi ; si les réglages du hub ne
+ * le permettent pas à mon rôle, une phrase le dit au lieu d'un bouton qui manque sans raison.
+ */
+function boutonNouvelEvenement(h, peut, jour) {
+  if (!sharoEcrit()) return null
+  if (!peut) return el('p', { class: 'discret agenda-droit', texte: T('sharo.ev.pasDeDroit') })
+  return el('button', { class: 'bouton bouton--doux agenda-ajout', onclick: () => ouvrirPage((p) => rendreFormulaireEvenement(p, h, null, jour)) }, icone('ajouter'), T(jour ? 'sharo.ev.ajouterCeJour' : 'sharo.ev.nouveau'))
+}
+/** Nouvel événement sans être dans un hub (Activité) : le hub d'abord, s'il y en a plusieurs où je peux créer. */
+function nouvelEvenementDans(hubs) {
+  if (hubs.length === 1) return ouvrirPage((p) => rendreFormulaireEvenement(p, hubs[0], null, null))
+  ouvrirPage((p) => remplir(p, el('h1', { class: 'titre-page', texte: T('sharo.ev.nouveau') }), el('p', { class: 'discret', texte: T('sharo.ev.quelHub') }),
+    el('div', {}, hubs.map((h) => ligneMenu('hub', h.nom, () => rendreFormulaireEvenement(p, h, null, null))))))
 }
 
 /** Un événement : quand, où, Oui · Peut-être · Non, mon rappel, le calendrier du téléphone, ses œuvres, sa discussion. */
@@ -4526,7 +4738,7 @@ const TYPES_EVENEMENT = ['projection', 'debat', 'sortie', 'festival', 'concert',
 const versChampDate = (t) => { const d = new Date(t * 1000); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) }
 const depuisChampDate = (v) => (v ? Math.floor(new Date(v).getTime() / 1000) : null)
 function rendreFormulaireEvenement(c, h, e, jour) {
-  const depart = e ? e.debut : Math.floor((jour || new Date()).setHours(20, 30, 0, 0) / 1000)
+  const depart = e ? e.debut : Math.floor(new Date(jour || Date.now()).setHours(20, 30, 0, 0) / 1000)
   const champ = (attrs) => el('input', { class: 'champ', ...attrs })
   const titre = champ({ maxlength: '120', value: e ? e.titre : '', placeholder: T('sharo.ev.titre'), 'aria-label': T('sharo.ev.titre') })
   const type = el('select', { class: 'champ', 'aria-label': T('sharo.ev.categorie') }, TYPES_EVENEMENT.map((x) => el('option', { value: x, selected: (e ? e.type : 'projection') === x, texte: T('sharo.ev.type.' + x) })))
