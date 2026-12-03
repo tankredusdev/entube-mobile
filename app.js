@@ -1015,7 +1015,8 @@ async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
   media.dataset.morceaux = '1'
   media.src = URL.createObjectURL(ms)
   await new Promise((ok) => ms.addEventListener('sourceopen', ok, { once: true }))
-  const CIBLE = 45
+  // L'avance gardée : 45 s, réduite si le lecteur du téléphone se dit plein (« quota exceeded », retour du 3 déc.).
+  let cible = 45
   let rapides = 0
   let demarrage = chemin === 'distance'
   // Le premier morceau d'une série (départ, saut) attend que le PC démarre : il ne compte pas pour la qualité.
@@ -1047,20 +1048,49 @@ async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
   sb.mode = 'segments'
   ms.duration = d.duree
   const attendreSb = () => new Promise((ok) => (sb.updating ? sb.addEventListener('updateend', ok, { once: true }) : ok()))
+  /**
+   * Le lecteur du téléphone a une mémoire limitée (l'iPhone surtout) : on oublie ce qui est loin derrière la
+   * lecture, et ce qu'un saut a laissé ailleurs dans le film. `serre` : il s'est dit plein, on ne garde presque rien.
+   */
+  const faireDeLaPlace = async (serre) => {
+    const t = media.currentTime
+    const derriere = serre ? 2 : 30
+    const devant = cible + d.segment * 2
+    const plages = []
+    for (let i = 0; i < sb.buffered.length; i++) plages.push([sb.buffered.start(i), sb.buffered.end(i)])
+    for (const [s, e] of plages) {
+      const a = s, b = Math.min(e, t - derriere)
+      if (b - a > 0.5) { await attendreSb(); sb.remove(a, b); await attendreSb() }
+      if (s > t + devant) { await attendreSb(); sb.remove(s, e); await attendreSb() }
+    }
+  }
   const ajouter = async (o) => {
     await attendreSb()
     // Une autre qualité peut changer le profil de l'image : le lecteur en est prévenu.
     const t = 'video/mp4; codecs="' + codecsDe(o) + '"'
     if (t !== type && sb.changeType) { try { sb.changeType(t); type = t } catch (e) { /* même famille : ignoré */ } }
-    sb.appendBuffer(o)
+    try {
+      sb.appendBuffer(o)
+    } catch (e) {
+      // Plein : on fait de la place derrière et l'on réessaie une fois. Si la mémoire ne tient que la suite du
+      // film, le morceau attend que la lecture avance (`false`) — l'avance gardée est réduite, rien ne s'affiche.
+      if (!e || e.name !== 'QuotaExceededError') throw e
+      cible = Math.max(d.segment * 2, Math.floor(cible / 2))
+      await faireDeLaPlace(true)
+      try { sb.appendBuffer(o) } catch (e2) { if (e2 && e2.name === 'QuotaExceededError') return false; throw e2 }
+    }
     await attendreSb()
+    return true
   }
-  await ajouter(premierMorceau)
+  // Le tout premier morceau : la mémoire est vide, il passe ; sinon le lecteur ne sait rien lire.
+  if (!(await ajouter(premierMorceau))) throw new Error(T('ici.morceauEchec'))
   etat(T('connecte'), true)
   suivant++
   if (position > 0) media.currentTime = position
   let enCours = false
   let generation = 0
+  // Un morceau venu alors que le lecteur était plein : gardé pour quand la lecture aura avancé.
+  let garde = null
   const avance = () => {
     const t = media.currentTime
     for (let i = 0; i < sb.buffered.length; i++) if (sb.buffered.start(i) <= t + 0.5 && sb.buffered.end(i) > t) return sb.buffered.end(i) - t
@@ -1072,15 +1102,20 @@ async function lireEnMorceaux(media, id, position, signaler, audio, signal) {
     const g = generation
     let attente = null
     try {
-      while (g === generation && avance() < CIBLE && suivant < d.morceaux) {
-        const o = await (attente || charger(suivant))
+      while (g === generation && avance() < cible && suivant < d.morceaux) {
+        const o = garde && garde.n === suivant ? garde.o : await (attente || charger(suivant))
+        garde = null
         attente = null
         if (g !== generation || abandonnee()) break
         suivant++
         // Le suivant se demande déjà, pendant qu'on place celui-ci.
-        if (suivant < d.morceaux && avance() + d.segment < CIBLE) attente = charger(suivant)
-        if (media.currentTime > 60) { await attendreSb(); sb.remove(0, media.currentTime - 45); await attendreSb() }
-        await ajouter(o)
+        if (suivant < d.morceaux && avance() + d.segment < cible) attente = charger(suivant)
+        await faireDeLaPlace(false)
+        if (!(await ajouter(o))) {
+          suivant--
+          garde = { n: suivant, o }
+          break
+        }
       }
       if (g === generation && suivant >= d.morceaux && ms.readyState === 'open') { await attendreSb(); ms.endOfStream() }
     } catch (e) {
