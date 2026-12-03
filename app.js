@@ -159,6 +159,7 @@ const ICONES = {
   droite: '<path d="m9.5 5.5 6.5 6.5-6.5 6.5"/>',
   soustitres: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10.5 10.3a2.3 2.3 0 1 0 0 3.4M17.3 10.3a2.3 2.3 0 1 0 0 3.4"/>',
   langue: '<path d="M4 5h16v11.5H10L5.5 20v-3.5H4z"/><path d="M8 9.3h8M8 12.5h5"/>',
+  traduction: '<path d="M3 5.5h9M7.5 3.5v2M10 5.5c-.6 3.6-3 6.6-6.5 8.2M5.6 8.4c1 2.2 2.9 4 5.4 5.1"/><path d="M12.5 20.5l4-9.5 4 9.5M14 17h5"/>',
   stop: '<rect class="p" x="5.5" y="5.5" width="13" height="13" rx="2"/>',
   volumeHaut: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
   volumeBas: '<path d="M5 9.5h3.5L13 5.5v13l-4.5-4H5z"/>',
@@ -2975,8 +2976,10 @@ function parolesDe(id, frais) {
   }
   return PAROLES.get(id)
 }
+/** Une ligne traduite à montrer : jamais « null » ni un vide (un petit modèle en écrit parfois à la place d'une ligne). */
+const ligneTraduite = (t) => (typeof t === 'string' && t.trim() && !/^(null|none|undefined|nil|n\/a|nan)$/i.test(t.trim()) ? t : '')
 /** La traduction à montrer, ligne pour ligne avec l'original ; `null` si elle est éteinte ou n'existe pas. */
-const traductionMontree = (p) => (prefs.parolesTraduites && p && p.traduction && Array.isArray(p.traduction.lignes) ? p.traduction.lignes : null)
+const traductionMontree = (p) => (prefs.parolesTraduites && p && p.traduction && Array.isArray(p.traduction.lignes) ? p.traduction.lignes.map(ligneTraduite) : null)
 /** Y a-t-il de quoi traduire : une traduction gardée, ou un original dans une autre langue que celle du téléphone. */
 const parolesTraduisibles = (p) => !!(p && !p.erreur && (p.traduction || p.peutTraduire || (p.de && p.de !== p.vers)))
 
@@ -2987,11 +2990,16 @@ function basculerTraduction(id) {
   redessinerParoles()
   if (prefs.parolesTraduites) demanderTraduction(id)
 }
-async function demanderTraduction(id) {
+// Demandée d'elle-même (morceau suivant, traduction à trous) une fois par morceau et par ouverture de l'app ;
+// le bouton « Traduction », lui, la redemande toujours.
+const TRADUCTIONS_DEMANDEES = new Set()
+async function demanderTraduction(id, seule) {
   const p = await parolesDe(id)
-  if (p.erreur || p.traduction) return
+  if (p.erreur || (p.traduction && !p.traduction.trous)) return
   if (p.enCours) return suivreTraduction(id)
   if (!p.peutTraduire) return
+  if (seule && TRADUCTIONS_DEMANDEES.has(id)) return
+  TRADUCTIONS_DEMANDEES.add(id)
   try {
     await api('/api/v1/paroles/' + encodeURIComponent(id) + '/traduire', { methode: 'POST', corps: { vers: parolesVers() } })
   } catch (e) { return etat(e.message, false) }
@@ -3020,9 +3028,9 @@ function barreTraduction(p, id) {
   if (!parolesTraduisibles(p)) return null
   const vers = p.traduction ? p.traduction.vers : p.vers
   const bouton = el('button', { class: 'paroles__traduire', 'aria-pressed': String(!!prefs.parolesTraduites), onclick: () => basculerTraduction(id) },
-    icone('langue'), T('paroles.traduction'), vers ? el('small', { texte: nomLangue(vers) }) : null)
+    icone('traduction'), T('paroles.traduction'), vers ? el('small', { texte: nomLangue(vers) }) : null)
   let note = null
-  if (prefs.parolesTraduites && !p.traduction) note = el('p', { class: 'discret paroles__note', texte: T(p.enCours ? 'paroles.traductionEnCours' : p.peutTraduire ? 'paroles.traduire' : 'paroles.traduirePc') })
+  if (prefs.parolesTraduites && (!p.traduction || p.enCours)) note = el('p', { class: 'discret paroles__note', texte: T(p.enCours ? 'paroles.traductionEnCours' : p.peutTraduire ? 'paroles.traduire' : 'paroles.traduirePc') })
   return el('div', { class: 'paroles__barre' }, bouton, note)
 }
 let parolesTouchees = 0
@@ -3038,6 +3046,7 @@ function majParoles() {
     parolesDe(id).then((p) => {
       if (L.parolesId !== id) return
       if (p.erreur) return remplir(L.vueParoles, el('p', { class: 'discret', texte: p.erreur }))
+      if (prefs.parolesTraduites) demanderTraduction(id, true)
       const trad = traductionMontree(p)
       const sous = (i) => (trad && trad[i] && trad[i].trim() ? el('small', { class: 'paroles__trad', texte: trad[i] }) : null)
       const barre = barreTraduction(p, id)
@@ -3283,6 +3292,7 @@ function construireMolette() {
   // En bas de l'écran (3 déc.), comme la ligne d'état d'un baladeur : paroles, aléatoire, sans blanc, file d'attente.
   MOL.icones = {
     paroles: molIcone('paroles', T('molette.paroles'), molBasculerParoles),
+    traduction: molIcone('traduction', T('paroles.traduction'), molBasculerTraduction),
     aleatoire: molIcone('aleatoire', T('lecture.aleatoire'), molBasculerAleatoire),
     sansBlanc: molIcone('sansBlanc', T('molette.sansBlanc'), molBasculerSansBlanc),
     file: molIcone('file', T('lecture.file'), () => (molNoeud().type === 'file' ? molRevenir() : molOuvrir({ type: 'file', titre: T('lecture.file') }))),
@@ -3304,6 +3314,9 @@ function molMajIcones() {
   if (!i) return
   const m = (capacites && capacites.modules) || {}
   i.paroles.setAttribute('aria-pressed', String(!!prefs.molParoles))
+  // La traduction, à côté des paroles, quand elles sont à l'écran (3 déc.).
+  i.traduction.setAttribute('aria-pressed', String(!!prefs.parolesTraduites))
+  i.traduction.hidden = !prefs.molParoles
   i.aleatoire.setAttribute('aria-pressed', String(aleatoireActif()))
   i.sansBlanc.setAttribute('aria-pressed', String(!!prefs.sansBlanc))
   i.file.setAttribute('aria-pressed', String(molNoeud() && molNoeud().type === 'file'))
@@ -3319,6 +3332,14 @@ function molBasculerParoles() {
   molBulle(T(prefs.molParoles ? 'molette.parolesOui' : 'molette.parolesNon'))
   if (prefs.molParoles && molNoeud().type !== 'lecture') molOuvrir({ type: 'lecture' })
   else molDessiner()
+  molMajIcones()
+}
+/** Traduire les paroles à l'écran : celle que le PC a gardée, sinon il la fait (son modèle local). */
+function molBasculerTraduction() {
+  const v = etatAffiche()
+  if (!v || !v.id) return
+  basculerTraduction(v.id)
+  molBulle(T(prefs.parolesTraduites ? 'molette.traductionOui' : 'molette.traductionNon'))
   molMajIcones()
 }
 function molBasculerAleatoire() {
@@ -3579,6 +3600,11 @@ function molChargerParoles(id) {
     if (MOL.lecture !== x) return
     if (p.erreur || (!p.datees && !p.texte)) return x.paroles.replaceChildren(el('span', { class: 'mol-paroles__suite', texte: p.erreur || T('paroles.aucune') }))
     const trad = traductionMontree(p)
+    // Traduction allumée mais pas (encore) là : le PC la fait, ou dit pourquoi il ne peut pas.
+    if (prefs.parolesTraduites) {
+      demanderTraduction(id, true)
+      if (!p.traduction || p.enCours) x.note = T(p.enCours ? 'paroles.traductionEnCours' : p.peutTraduire ? 'paroles.traduire' : 'paroles.traduirePc')
+    }
     if (p.datees) {
       x.lignes = p.lignes.map((l, i) => ({ debut: l.debut, texte: l.texte || '♪', trad: trad && trad[i] && trad[i].trim() ? trad[i] : '' }))
       x.courante = -2
@@ -3586,7 +3612,7 @@ function molChargerParoles(id) {
       molMajParoles(v ? Math.min(Math.max(1, v.duree || 0), v.position || 0) : 0)
     } else {
       x.paroles.classList.add('mol-paroles--texte')
-      x.paroles.replaceChildren(...p.texte.split('\n').map((l, i) => el('p', {}, l.trim() ? l : '\u00a0', trad && trad[i] && trad[i].trim() ? el('small', { texte: trad[i] }) : null)))
+      remplir(x.paroles, x.note ? el('p', { class: 'mol-paroles__note', texte: x.note }) : null, ...p.texte.split('\n').map((l, i) => el('p', {}, l.trim() ? l : '\u00a0', trad && trad[i] && trad[i].trim() ? el('small', { texte: trad[i] }) : null)))
     }
   })
 }
@@ -3601,9 +3627,10 @@ function molMajParoles(p) {
   x.courante = k
   const l = x.lignes[k]
   const suite = x.lignes[k + 1]
-  x.paroles.replaceChildren(
+  // `remplir` écarte les parties absentes : `replaceChildren(null)` écrirait « null » à l'écran (vu le 3 déc.).
+  remplir(x.paroles,
     el('b', { class: 'mol-paroles__ligne', texte: l ? l.texte : '♪' }),
-    l && l.trad ? el('span', { class: 'mol-paroles__trad', texte: l.trad }) : null,
+    l && l.trad ? el('span', { class: 'mol-paroles__trad', texte: l.trad }) : x.note ? el('span', { class: 'mol-paroles__note', texte: x.note }) : null,
     suite ? el('span', { class: 'mol-paroles__suite', texte: suite.texte }) : null)
 }
 const molOuTexte = () => { const tel = surTelephone(); const dif = !tel && lecteur && lecteur.diffusion; return T(enVideo() ? 'lecture.regardeSur' : 'lecture.joueSur', { ou: tel ? T('ici.ceTelephone') : dif ? dif.nom : T('lecture.cePc') }) }
