@@ -21,6 +21,13 @@
   const surIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
   // Au-delà, un fichier entier en mémoire ferait tomber la page : « Télécharger sur ce téléphone » le range sur le disque.
   const ENTIER_MAX = 1.5e9
+  // Les morceaux venus en entier se gardent sur le téléphone (5 déc. : « le morceau se retélécharge à chaque
+  // lecture ») : réécouter ne repasse plus par la liaison. Rangés par élément et empreinte du fichier (taille, date :
+  // un fichier changé sur le PC revient), les moins récemment écoutés partent au-delà de `ECOUTE_MAX`.
+  const ECOUTE = 'entube-ecoute'
+  const CLE_ECOUTE = 'entube.ecoute'
+  const ECOUTE_MAX = 600e6
+  const ECOUTE_FICHIER_MAX = 150e6
   const OrigEventSource = window.EventSource
 
   // Le PC de ce téléphone : son identité de mise en relation et son relais (QR : #a=…&p=…&r=…).
@@ -323,8 +330,14 @@
       // puis se lit ici. Trop gros pour la mémoire : `trop`, et l'adresse du service worker reste (s'il y en a un).
       // Un film entier en mémoire attendrait tout le fichier : sur iPhone, seulement le son.
       if (((surIos && j.genre !== 'video') || !(navigator.serviceWorker && navigator.serviceWorker.controller)) && typeof j.url === 'string' && j.url.startsWith(TUNNEL)) {
-        const b = await enEntier(j.url).catch(() => null)
-        if (b) j.url = b
+        // Déjà écouté (même fichier sur le PC) : la copie gardée, sans rien demander à la liaison.
+        const cle = j.empreinte ? cleEcoute(cible, j.empreinte) : null
+        let b = cle ? await ecouteGardee(cle) : null
+        if (!b) {
+          b = await blobEntier(j.url).catch(() => null)
+          if (b && cle) garderEcoute(cle, cible, b)
+        }
+        if (b) j.url = URL.createObjectURL(b)
         else j.trop = true
         for (const st of j.soustitres || []) {
           if (typeof st.url !== 'string' || !st.url.startsWith(TUNNEL)) continue
@@ -337,11 +350,56 @@
     return new Response(sansCorps ? null : r.corps, { status: r.statut, headers: r.entetes })
   }
 
+  // ── Les morceaux gardés (voir `ECOUTE`) ──
+  const indexEcoute = () => { try { return JSON.parse(localStorage.getItem(CLE_ECOUTE) || '[]') } catch (e) { return [] } }
+  const garderIndexEcoute = (l) => { try { localStorage.setItem(CLE_ECOUTE, JSON.stringify(l)) } catch (e) { /* plein */ } }
+  // Une adresse de la page qui ne se demande jamais au réseau : seulement une clé du cache.
+  const cleEcoute = (cible, empreinte) => new URL(BASE + 'ecoute' + cible.split('?')[0] + '?v=' + encodeURIComponent(empreinte), location.origin).href
+  /** Le morceau gardé pour cette clé (et marqué écouté), ou `null`. */
+  async function ecouteGardee(cle) {
+    if (!window.caches) return null
+    try {
+      const r = await (await caches.open(ECOUTE)).match(cle)
+      if (!r) return null
+      const b = await r.blob()
+      const l = indexEcoute()
+      const e = l.find((x) => x.cle === cle)
+      if (e) { e.vu = Date.now(); garderIndexEcoute(l) }
+      return b.size ? b : null
+    } catch (e) { return null }
+  }
+  /** Garde un morceau venu en entier ; l'ancienne version du même élément et les plus anciens au-delà de la place partent. */
+  async function garderEcoute(cle, cible, b) {
+    if (!window.caches || !b.size || b.size > ECOUTE_FICHIER_MAX) return
+    const base = cible.split('?')[0]
+    try {
+      const c = await caches.open(ECOUTE)
+      const l = indexEcoute().sort((x, y) => y.vu - x.vu)
+      const garde = []
+      let total = b.size
+      for (const x of l) {
+        if (x.cle === cle) continue
+        if (x.cible === base || total + x.taille > ECOUTE_MAX) await c.delete(x.cle)
+        else { total += x.taille; garde.push(x) }
+      }
+      await c.put(cle, new Response(b, { headers: { 'Content-Type': b.type || 'application/octet-stream' } }))
+      garderIndexEcoute([{ cle, cible: base, taille: b.size, vu: Date.now() }, ...garde])
+    } catch (e) { /* plus de place : la lecture continue sans copie */ }
+  }
+  function oublierEcoute() {
+    try { localStorage.removeItem(CLE_ECOUTE) } catch (e) { /* rien */ }
+    if (window.caches) caches.delete(ECOUTE).catch(() => null)
+  }
+
   /**
    * Un média du PC, venu en entier par la liaison : l'adresse `blob:` à lire ; `null` s'il dépasse `ENTIER_MAX`.
    * La progression part en événements `entube-chargement` ({ fait, total }) pour l'écran.
    */
   async function enEntier(url) {
+    const b = await blobEntier(url)
+    return b ? URL.createObjectURL(b) : null
+  }
+  async function blobEntier(url) {
     const m = await requete('GET', url.startsWith(TUNNEL) ? url.slice(TUNNEL.length) : url, new Headers(), null)
     if (m.statut !== 200) throw new Error(String(m.statut))
     const total = Number(m.entetes.get('content-length')) || 0
@@ -361,7 +419,7 @@
       }
     }
     window.dispatchEvent(new CustomEvent('entube-chargement', { detail: { fait, total, fini: true } }))
-    return URL.createObjectURL(new Blob(bouts, { type: m.entetes.get('content-type') || '' }))
+    return new Blob(bouts, { type: m.entetes.get('content-type') || '' })
   }
 
   // Le flux d'état du PC (EventSource), par le tunnel.
@@ -462,6 +520,7 @@
     /** Le téléphone retiré : on oublie aussi le PC. */
     oublier: () => {
       try { localStorage.removeItem(CLE_PC); localStorage.removeItem(CLE_TEXTES) } catch (e) { /* rien */ }
+      oublierEcoute()
       pcConnu = null
       if (pc) pc.close()
     },
