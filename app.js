@@ -850,7 +850,7 @@ async function vueAccueil() {
   const vue = $('#vue')
   const recents = el('div')
   const ajouts = el('div')
-  remplir(vue, invitationIos(), el('div', { id: 'reprise' }), recents, ajouts, el('div', { id: 'activitePc' }))
+  remplir(vue, invitationIos(), el('div', { id: 'reprise' }), recents, ajouts, el('div', { id: 'activitePc' }), boutonPhotos())
   majReprise(true)
   majActivitePc()
   if (!capacites.modules.bibliotheque) return
@@ -979,6 +979,63 @@ async function adresseMedia(m) {
   return ok ? locale : m.url
 }
 
+
+// ── Les photos du téléphone vers le PC (décembre 2026) ────────────────────────────────────────────────
+// On choisit des photos ; le PC les accepte ou les refuse (rien n'est envoyé avant) ; puis elles partent une à une
+// et arrivent dans Images et photos, dans un dossier du jour.
+function boutonPhotos() {
+  if (!capacites || !capacites.modules.photos) return null
+  return el('button', { class: 'pc-tache', onclick: choisirPhotos }, icone('telecharger'),
+    el('span', {}, el('b', { texte: T('photos.envoyer') }), el('small', { texte: T('photos.envoyerAide') })), icone('droite'))
+}
+
+function choisirPhotos() {
+  const choix = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true })
+  choix.addEventListener('change', () => {
+    const fichiers = Array.from(choix.files || []).slice(0, 500)
+    choix.remove()
+    if (fichiers.length) envoyerPhotos(fichiers)
+  })
+  document.body.append(choix)
+  choix.click()
+}
+
+async function envoyerPhotos(fichiers) {
+  const boite = el('div', { class: 'photos-envoi' })
+  const dire = (texte, plus) => remplir(boite, el('p', { texte }), plus || null)
+  ouvrirPage((c) => remplir(c, el('h1', { class: 'titre-page', texte: T('photos.titre') }), boite))
+  const total = fichiers.reduce((s, f) => s + f.size, 0)
+  dire(T('photos.demande', { n: fichiers.length, taille: (total / 1048576).toFixed(1) }))
+  let id
+  try {
+    id = (await api('/api/v1/photos/demande', { methode: 'POST', corps: { fichiers: fichiers.map((f) => ({ nom: f.name || 'photo.jpg', taille: f.size })) } })).id
+  } catch (e) {
+    return dire(e.message || String(e))
+  }
+  // La réponse du PC : on la guette dix minutes au plus.
+  const fin = Date.now() + 10 * 60 * 1000
+  let s = { etat: 'attente' }
+  while (s.etat === 'attente' && Date.now() < fin && boite.isConnected) {
+    await new Promise((r) => setTimeout(r, 1500))
+    s = await api('/api/v1/photos/demande/' + id).catch(() => s)
+  }
+  if (!boite.isConnected) return
+  if (s.etat !== 'acceptee') return dire(T(s.etat === 'refusee' ? 'photos.refusees' : 'photos.expire'))
+  let faites = 0
+  const echecs = []
+  for (let k = 0; k < fichiers.length; k++) {
+    dire(T('photos.envoi', { k: k + 1, n: fichiers.length }), el('progress', { max: String(fichiers.length), value: String(k) }))
+    try {
+      const r = await fetch('/api/v1/photos/' + id + '/' + k, { method: 'POST', headers: { Authorization: 'Bearer ' + jeton, 'Content-Type': 'application/octet-stream' }, body: fichiers[k], cache: 'no-store' })
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || r.statusText)
+      faites++
+    } catch (e) {
+      echecs.push(fichiers[k].name + ' : ' + (e.message || e))
+    }
+  }
+  dire(T('photos.fini', { n: faites }), echecs.length ? el('ul', { class: 'discret' }, echecs.slice(0, 20).map((x) => el('li', { texte: x }))) : null)
+  etat(T('photos.fini', { n: faites }), echecs.length === 0)
+}
 // ── Les films en morceaux (fMP4, 6 s) : tout format, par n'importe quel chemin ──
 // Le PC découpe le film à la demande (`/api/v1/segment/{id}/{n}`) ; la page fait venir les morceaux un à un et
 // les donne au lecteur par Media Source Extensions (`ManagedMediaSource` sur l'iPhone, iOS 17.1 et plus).
@@ -2258,8 +2315,7 @@ function arreterPartout(cible) {
   setTimeout(majEnCours, 600)
 }
 /**
- * Ce qui joue a changé : la feuille Appareils (« Ce qui joue », maquette v2) et le menu « En cours » de la molette
- * se redessinent, seulement si ce qu'ils montrent change (un toucher sur ■ n'est pas perdu en route).
+ * Ce qui joue a changé : la feuille Appareils (« Ce qui joue », maquette v2) se redessine, seulement si ce qu'ils montrent change (un toucher sur ■ n'est pas perdu en route).
  */
 let enCoursSignature = ''
 function majEnCours() {
@@ -2267,7 +2323,6 @@ function majEnCours() {
   if (sig === enCoursSignature) return
   enCoursSignature = sig
   if (feuilleType === 'appareils') majAppareils()
-  if (typeof molMaj === 'function' && MOL.el && !MOL.el.hidden && molNoeud() && molNoeud().type === 'encours') molDessiner()
 }
 
 function mainAilleurs(d) {
@@ -3210,11 +3265,14 @@ function blocInfosFilm(e) {
 //   - tourner : parcourir ; sur « En lecture » : le volume de l'endroit qui joue ;
 //   - centre : ouvrir, ou lire là où joue déjà EnTube ; sur « En lecture » : lecture / pause ;
 //   - centre maintenu (½ s) ou ligne maintenue : « Lire sur… » (Ce PC, Ce téléphone, un appareil du PC,
-//     Ajouter à la file, Fiche) ; sur « En lecture » : « Écouter sur » ;
+//     Ajouter à la file, Fiche) ; sur « En lecture » : où jouer (ce PC, un appareil, ce téléphone) ;
+//   - glisser depuis le centre (5 déc.) : vers la gauche ou vers MENU → les écrans précédents, un cran par
+//     écran ; vers la droite → l'écran qu'on vient de quitter, ou celui de la ligne choisie ;
 //   - glisser une ligne : vers la droite → sur le PC, vers la gauche → sur ce téléphone ;
 //   - MENU (haut de la molette) : revenir ; ⏮ ⏭ : précédent / suivant ; bas : lecture / pause.
-const MOL = { pile: [], sel: [], lignes: [], cache: new Map(), choix: null, el: null, volume: null, minuterieVolume: null, generation: 0 }
+const MOL = { pile: [], sel: [], suivants: [], lignes: [], cache: new Map(), choix: null, el: null, volume: null, minuterieVolume: null, generation: 0 }
 const MOL_RANG = 40 // la hauteur d'une ligne de l'écran, en pixels
+const MOL_PAS_GESTE = 48 // un écran de plus (ou de moins) tous les 48 pixels glissés depuis le centre
 const navigationMolette = () => prefs.navigation === 'molette'
 function choisirNavigation(n) {
   MOL.detour = false
@@ -3251,6 +3309,7 @@ function molOnglet(v) {
   fermerFeuille()
   MOL.pile = [{ type: 'racine' }, ...menus[v]]
   MOL.sel = MOL.pile.map(() => 0)
+  MOL.suivants = []
   vueCourante = v
   for (const b of $('#nav').children) b.setAttribute('aria-current', b.dataset.vue === v ? 'page' : 'false')
   $('#titreVue').textContent = T('nav.' + v)
@@ -3369,15 +3428,16 @@ async function molLignes(n) {
   let garder = true
   if (n.type === 'racine') {
     garder = false
+    // Les catégories d'abord (demande du 5 déc.). « En cours » et « Écouter sur » sont partis : ce qui joue est
+    // dans « En lecture », et l'endroit où jouer se change par le bouton du haut, en glissant « En lecture » ou
+    // en y maintenant le centre.
     l = [
-      { texte: T('molette.lecture'), ouvre: { type: 'lecture' } },
-      { texte: T('encours.titre'), ouvre: { type: 'encours', titre: T('encours.titre') } },
-      m.bibliotheque && { texte: T('raccourcis.recents'), ouvre: { type: 'recents' } },
-      m.bibliotheque && { texte: T('raccourcis.favoris'), ouvre: { type: 'favoris' } },
       m.bibliotheque && { texte: T('molette.musique'), ouvre: { type: 'musique' } },
       m.bibliotheque && { texte: T('biblio.videos'), ouvre: { type: 'titres', genre: 'video', titre: T('biblio.videos') } },
       HL.liste.length && { texte: T('biblio.horsLigne'), ouvre: { type: 'horsLigne', titre: T('biblio.horsLigne') } },
-      (m.lecteur || m.streaming) && { texte: T('molette.ecouterSur'), ouvre: { type: 'sorties' } },
+      { texte: T('molette.lecture'), ouvre: { type: 'lecture' } },
+      m.bibliotheque && { texte: T('raccourcis.recents'), ouvre: { type: 'recents' } },
+      m.bibliotheque && { texte: T('raccourcis.favoris'), ouvre: { type: 'favoris' } },
       (m.lecteur || surTelephone()) && { texte: T('lecture.file'), ouvre: { type: 'file', titre: T('lecture.file') } },
       // Sharo, Rechercher et Réglages : par les onglets et l'engrenage, toujours là (maquette v2).
     ].filter(Boolean)
@@ -3413,12 +3473,6 @@ async function molLignes(n) {
   } else if (n.type === 'sorties') {
     garder = false
     l = molSorties().map((s) => ({ texte: s.nom, petit: s.detail || '', coche: s.actif, action: () => { s.faire(); molRevenir(); molBulle(T('lecture.joueSur', { ou: s.nom })) } }))
-  } else if (n.type === 'encours') {
-    garder = false
-    const a = activitesLecture()
-    l = a.map((x) => ({ texte: x.ou + (x.titre ? ' — ' + x.titre : ''), petit: T('encours.arreter'), action: () => { x.arreter(); molBulle(T('encours.arrete')) } }))
-    l.push({ texte: T('encours.toutArreter'), action: () => { arreterPartout('tout'); molBulle(T('encours.toutArrete')) } })
-    if (!a.length) l.unshift({ texte: T('encours.rien'), action: () => null })
   } else if (n.type === 'file') {
     garder = false
     const tel = surTelephone()
@@ -3455,7 +3509,7 @@ async function molAleatoire() {
   molOuvrir({ type: 'lecture' })
 }
 
-/** Où peut jouer EnTube : ce PC, les appareils qu'il voit (ampli, télé), ce téléphone — comme « Écouter sur ». */
+/** Où peut jouer EnTube : ce PC, les appareils qu'il voit (ampli, télé), ce téléphone. */
 function molSorties() {
   const tel = surTelephone()
   const dif = !tel && lecteur && lecteur.diffusion
@@ -3517,10 +3571,26 @@ async function molLire(x, ou) {
 }
 
 // ── L'écran ──
-function molOuvrir(n) { MOL.pile.push(n); MOL.sel.push(0); molDessiner() }
+function molOuvrir(n) { MOL.pile.push(n); MOL.sel.push(0); MOL.suivants = []; molDessiner() }
+/** Un écran en arrière ; celui qu'on quitte se garde pour « en avant ». Rend `false` à la racine. */
 function molRevenir() {
-  if (MOL.choix) return molFermerChoix()
-  if (MOL.pile.length > 1) { MOL.pile.pop(); MOL.sel.pop(); molDessiner(); molCran() }
+  if (MOL.choix) { molFermerChoix(); return true }
+  if (MOL.pile.length <= 1) return false
+  MOL.suivants.push({ n: MOL.pile.pop(), sel: MOL.sel.pop() })
+  molDessiner()
+  molCran()
+  return true
+}
+/** Un écran en avant : celui qu'on vient de quitter, sinon celui de la ligne choisie (s'il en ouvre un). */
+function molAvancer() {
+  if (MOL.choix) return false
+  const s = MOL.suivants.pop()
+  if (s) { MOL.pile.push(s.n); MOL.sel.push(s.sel); molDessiner(); molCran(); return true }
+  const x = molNoeud().type !== 'lecture' && MOL.lignes[MOL.sel[MOL.sel.length - 1]]
+  if (!x || !x.ouvre) return false
+  molOuvrir(x.ouvre)
+  molCran()
+  return true
 }
 async function molDessiner() {
   if (!MOL.el || MOL.el.hidden) return
@@ -3785,24 +3855,57 @@ function brancherRoue() {
   }
   roue.addEventListener('pointerup', fin)
   roue.addEventListener('pointercancel', () => { roue.classList.remove('tourne'); angle = null; depart = null })
-  // Le centre : appui court → ouvrir / lire ; maintenu ½ s → « Lire sur… ».
+  // Le centre : appui court → ouvrir / lire ; maintenu ½ s → « Lire sur… » ; glissé → naviguer (5 déc.) :
+  // vers la gauche ou vers MENU, les écrans précédents (un par cran de MOL_PAS_GESTE pixels) ; vers la droite,
+  // en avant. Revenir sur ses pas pendant le même geste défait les crans.
   const c = MOL.centre
   let minuterie = null
   let maintenu = false
+  let geste = null
+  const relacher = () => {
+    clearTimeout(minuterie)
+    c.classList.remove('appui', 'maintien', 'glisse')
+    c.style.removeProperty('--gx')
+    c.style.removeProperty('--gy')
+  }
   c.addEventListener('pointerdown', (ev) => {
     ev.stopPropagation()
     maintenu = false
+    geste = { x: ev.clientX, y: ev.clientY, axe: null, pas: 0 }
+    c.setPointerCapture(ev.pointerId)
     c.classList.add('appui', 'maintien')
     minuterie = setTimeout(() => { maintenu = true; c.classList.remove('maintien'); if (!MOL.choix) molChoix() }, 500)
   })
-  c.addEventListener('pointerup', () => {
-    clearTimeout(minuterie)
-    c.classList.remove('appui', 'maintien')
-    molReveillerClic()
-    if (!maintenu) molCentre()
-    maintenu = true
+  c.addEventListener('pointermove', (ev) => {
+    if (!geste || maintenu) return
+    const dx = ev.clientX - geste.x
+    const dy = ev.clientY - geste.y
+    if (!geste.axe) {
+      if (Math.hypot(dx, dy) < 12) return
+      // Vers le bas (lecture / pause) : pas un geste de navigation.
+      geste.axe = Math.abs(dx) >= Math.abs(dy) ? 'x' : dy < 0 ? 'y' : 'aucun'
+      clearTimeout(minuterie)
+      c.classList.remove('maintien')
+      c.classList.add('glisse')
+    }
+    if (geste.axe === 'aucun') return
+    const decalage = geste.axe === 'x' ? -dx : -dy
+    c.style.setProperty('--gx', Math.max(-18, Math.min(18, geste.axe === 'x' ? dx / 3 : 0)) + 'px')
+    c.style.setProperty('--gy', Math.max(-18, Math.min(0, geste.axe === 'y' ? dy / 3 : 0)) + 'px')
+    // `pas` > 0 : écrans en arrière ; < 0 : en avant (à droite seulement). Un cran qui ne mène nulle part ne compte pas.
+    const voulu = Math.trunc(decalage / MOL_PAS_GESTE)
+    const cible = geste.axe === 'y' ? Math.max(0, voulu) : voulu
+    while (geste.pas < cible && molRevenir()) geste.pas++
+    while (geste.pas > cible && molAvancer()) geste.pas--
   })
-  c.addEventListener('pointerleave', () => { clearTimeout(minuterie); c.classList.remove('appui', 'maintien') })
+  c.addEventListener('pointerup', () => {
+    relacher()
+    molReveillerClic()
+    if (!maintenu && !(geste && geste.axe)) molCentre()
+    maintenu = true
+    geste = null
+  })
+  c.addEventListener('pointercancel', () => { relacher(); maintenu = true; geste = null })
 }
 /** L'écran « En lecture » glissé : vers la gauche → ici, vers la droite → sur le PC. */
 function brancherGlisserLecture(zone) {

@@ -263,10 +263,12 @@ body.en-molette #vue, body.en-molette #mini { display: none !important; }
 .mol-repere--prec { left: 7%; top: 50%; transform: translateY(-50%); }
 .mol-repere--suiv { right: 7%; top: 50%; transform: translateY(-50%); }
 .mol-repere--lire { bottom: 7%; left: 50%; transform: translateX(-50%); }
-.mol-centre { position: absolute; left: 50%; top: 50%; width: 38%; aspect-ratio: 1; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--fond); box-shadow: 0 0 0 1px var(--bord), 0 3px 8px rgb(0 0 0 / 0.12); display: grid; place-items: center; touch-action: none; }
+.mol-centre { position: absolute; left: 50%; top: 50%; width: 38%; aspect-ratio: 1; transform: translate(calc(-50% + var(--gx, 0px)), calc(-50% + var(--gy, 0px))); transition: transform 0.15s; border: 0; border-radius: 50%; background: var(--fond); box-shadow: 0 0 0 1px var(--bord), 0 3px 8px rgb(0 0 0 / 0.12); display: grid; place-items: center; touch-action: none; }
 .mol-centre::after { content: ''; width: 0; height: 0; border-radius: 50%; background: rgb(225 29 99 / 0.2); transition: width 0.5s linear, height 0.5s linear; }
 .mol-centre.maintien::after { width: 100%; height: 100%; }
-.mol-centre.appui { transform: translate(-50%, -50%) scale(0.95); }
+.mol-centre.appui { transform: translate(calc(-50% + var(--gx, 0px)), calc(-50% + var(--gy, 0px))) scale(0.95); }
+/* Glissé depuis le centre (navigation, 5 déc.) : le bouton suit le doigt de quelques pixels, sans retard. */
+.mol-centre.glisse { transition: none; }
 /* L'écran à cristaux liquides (3 déc.) : un fond rétroéclairé à peine bleuté, des lignes de points très fines, un
    reflet en haut à gauche et un creux sur les bords ; la lecture reste nette (rien ne passe sur le texte que le voile). */
 .mol-ecran--lcd { --lcd: color-mix(in srgb, var(--fond) 90%, #8fb8cf); background: var(--lcd); box-shadow: 0 0 0 1px var(--bord), inset 0 1px 6px rgb(0 0 0 / 0.16), 0 6px 20px rgb(0 0 0 / 0.08); }
