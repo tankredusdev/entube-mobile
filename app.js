@@ -3199,7 +3199,7 @@ function brancherPoignee(li, poignee, i, min, max) {
 }
 
 // ── Les paroles (maquette v2) : celles du PC (fichier posé à côté, ou gardées par EnTube), la ligne en cours suivie ──
-// Leur traduction (3 déc.) : celle que le PC a gardée (panneau Textes), sinon faite à la demande par son modèle local ;
+// Leur traduction (3 déc.) : celle que le PC a gardée (panneau Textes), sinon faite à la demande par le PC, même au loin ;
 // montrée sous chaque ligne, en petit, quand « Traduction » est allumé (réglage gardé sur ce téléphone).
 const PAROLES = new Map()
 const parolesVers = () => (document.documentElement.lang || 'fr').slice(0, 2).toLowerCase()
@@ -3230,7 +3230,8 @@ function basculerTraduction(id) {
 const TRADUCTIONS_DEMANDEES = new Set()
 async function demanderTraduction(id, seule) {
   const p = await parolesDe(id)
-  if (p.erreur || (p.traduction && !p.traduction.trous)) return
+  // Une traduction gardée suffit si elle est dans la langue du téléphone, ou si le PC ne peut pas faire mieux.
+  if (p.erreur || (p.traduction && !p.traduction.trous && (p.traduction.vers === p.vers || !p.peutTraduire))) return
   if (p.enCours) return suivreTraduction(id)
   if (!p.peutTraduire) return
   if (seule && TRADUCTIONS_DEMANDEES.has(id)) return
@@ -3242,15 +3243,16 @@ async function demanderTraduction(id, seule) {
   redessinerParoles()
   suivreTraduction(id)
 }
-/** Le PC traduit : les paroles sont relues toutes les 3 s jusqu'à ce que la traduction soit là (ou ait échoué). */
-function suivreTraduction(id) {
+/** Le PC traduit : les paroles sont relues toutes les 2 s jusqu'à ce que la traduction soit là (ou ait échoué) ; une coupure (4G) se retente. */
+function suivreTraduction(id, coupures = 0) {
   clearTimeout(suivreTraduction.m)
   suivreTraduction.m = setTimeout(async () => {
     const p = await parolesDe(id, true)
     if (p.enCours) return suivreTraduction(id)
+    if (p.erreur && coupures < 15) return suivreTraduction(id, coupures + 1)
     if (p.erreurTraduction) etat(T('paroles.traductionEchec', { raison: p.erreurTraduction }), false)
     redessinerParoles()
-  }, 3000)
+  }, 2000)
 }
 /** Les paroles (et l'écran de la Molette) se refont : traduction allumée, éteinte ou arrivée. */
 function redessinerParoles() {
@@ -3587,7 +3589,7 @@ function molBasculerParoles() {
   else molDessiner()
   molMajIcones()
 }
-/** Traduire les paroles à l'écran : celle que le PC a gardée, sinon il la fait (son modèle local). */
+/** Traduire les paroles à l'écran : celle que le PC a gardée, sinon il la fait. */
 function molBasculerTraduction() {
   const v = etatAffiche()
   if (!v || !v.id) return
