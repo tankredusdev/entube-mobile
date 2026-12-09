@@ -581,7 +581,7 @@ function titresAlbum(artiste, album) {
   if (!TITRES_ALBUM.has(cle)) TITRES_ALBUM.set(cle, api('/api/v1/album?artiste=' + encodeURIComponent(artiste) + '&nom=' + encodeURIComponent(album)).then((l) => { connaitre(l); return l }).catch((e) => { TITRES_ALBUM.delete(cle); throw e }))
   return TITRES_ALBUM.get(cle)
 }
-const lireAlbum = (a, auHasard) => titresAlbum(a.artiste, a.album).then((l) => (auHasard ? melanger : lire)(l.map((x) => x.id))).catch((e) => etat(e.message, false))
+const lireAlbum = (a, auHasard) => (avantAttente(), titresAlbum(a.artiste, a.album)).then((l) => (auHasard ? melanger : lire)(l.map((x) => x.id))).catch((e) => etat(e.message, false))
 const tuileAlbum = (a) => tuile('', () => ouvrirAlbum(a.artiste, a.album), vignette(a.vignette, 'tuile__image'), a.album, [a.artiste, a.annee].filter(Boolean).join(' · '),
   () => lireAlbum(a), () => ouvrirActions({ type: 'album', artiste: a.artiste, album: a.album }), copiesAlbum(a.artiste, a.album).length > 0)
 /** Une tuile de titre ou de film : ▶ lit (avec la suite de `liste`) ; la toucher ouvre sa fiche. */
@@ -1500,7 +1500,7 @@ function vueRechercher() {
         ? el('div', { class: 'meilleur', role: 'button', tabindex: '0', onclick: () => ouvrirArtiste(artistes[0].nom) },
           el('span', { class: 'meilleur__image', texte: (artistes[0].nom || '?').slice(0, 1).toUpperCase() }),
           el('span', { class: 'meilleur__textes' }, el('b', { texte: artistes[0].nom }), el('small', { texte: T('recherche.artisteTitres', { n: artistes[0].titres }) })),
-          peutLire() ? el('button', { class: 'meilleur__lire', 'aria-label': T('album.lecture'), onclick: (ev) => { ev.stopPropagation(); api('/api/v1/artiste?nom=' + encodeURIComponent(artistes[0].nom)).then((a) => { connaitre(a.titres); lire(a.titres.map((x) => x.id)) }).catch((x) => etat(x.message, false)) } }, icone('lecture')) : null)
+          peutLire() ? el('button', { class: 'meilleur__lire', 'aria-label': T('album.lecture'), onclick: (ev) => { ev.stopPropagation(); avantAttente(); api('/api/v1/artiste?nom=' + encodeURIComponent(artistes[0].nom)).then((a) => { connaitre(a.titres); lire(a.titres.map((x) => x.id)) }).catch((x) => etat(x.message, false)) } }, icone('lecture')) : null)
         : null
       if (meilleur && rayonRecherche !== 'personnes') resultats.append(meilleur)
       if (artistes.length > 1) resultats.append(titreSection(T('recherche.artistes')), el('div', { class: 'puces' }, artistes.slice(1).map((a) => el('button', { class: 'puce', onclick: () => ouvrirArtiste(a.nom) }, a.nom + ' · ' + a.titres))))
@@ -2115,6 +2115,15 @@ function deverrouillerLecteurs(pourVideo = true) {
     // Le silence s'arrête de lui-même ; s'il joue encore quand la vraie lecture arrive, il est remplacé.
     if (p) p.then(() => { if (m.src === urlSilence) { m.pause(); m.removeAttribute('src') } }).catch(() => { m._ouvert = false })
   }
+}
+
+/**
+ * À appeler dans le toucher même, avant d'attendre le PC (les titres d'un album, d'un artiste…) : l'iPhone ne
+ * débloque son lecteur que pendant le geste. Débloqué après l'attente, le premier titre passait encore, puis
+ * les suivants étaient refusés — ni enchaînement ni ⏮ ⏭ (retour du 9 déc., ▶ d'une tuile d'album).
+ */
+function avantAttente() {
+  if (jouerIci()) deverrouillerLecteurs(false)
 }
 
 /**
@@ -3714,6 +3723,7 @@ async function molPlus() {
 }
 /** Aléatoire : une page de morceaux prise au hasard dans la bibliothèque, mélangée. */
 async function molAleatoire() {
+  avantAttente()
   const p0 = await api('/api/v1/bibliotheque?genre=audio&page=0')
   const pages = Math.max(1, Math.ceil(p0.total / p0.taille))
   const p = pages > 1 ? await api('/api/v1/bibliotheque?genre=audio&page=' + Math.floor(Math.random() * pages)) : p0
