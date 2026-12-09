@@ -106,9 +106,17 @@ const vignettes = new Map()
 const $ = (s) => document.querySelector(s)
 
 const T = (k, v) => {
-  let t = textes['ui.mobile.' + k] || k
-  for (const [a, b] of Object.entries(v || {})) t = t.split('{' + a + '}').join(String(b))
-  return t
+  const t = textes['ui.mobile.' + k] || k
+  if (!v) return t
+  // « {n} titre(s) » : la terminaison suit le dernier nombre posé, comme sur le PC (remplir, i18n.rs).
+  let n = null
+  const nombre = (x) => (/^[\d\s.,]+$/.test(String(x)) ? Number(String(x).replace(/\s/g, '').replace(',', '.')) : null)
+  return t.replace(/\{([A-Za-z0-9_]+)\}|(\p{L})\((s|x|es|en|n|e|er|r|ern|pen|nen|men|ren|ken)\)/gu, (tout, cle, lettre, fin) => {
+    if (cle === undefined) return n === null ? tout : n === 1 ? lettre : lettre + fin
+    if (v[cle] === undefined) return tout
+    n = nombre(v[cle]) ?? n
+    return String(v[cle])
+  })
 }
 const el = (tag, attrs, ...enfants) => {
   const e = document.createElement(tag)
@@ -169,6 +177,8 @@ const ICONES = {
   avance: '<path d="M19.5 12A7.5 7.5 0 1 1 17 6.4"/><path d="M19.5 3.5v4.2h-4.2"/><text class="p" x="12" y="15.2" font-size="6.6" font-weight="800" text-anchor="middle">10</text>',
   plein: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   coche: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  coches: '<path d="M2.5 12.8 6.6 17 15.5 7.5M11.6 15.9l1.2 1.1 8.9-9.5"/>',
+  bas2: '<path d="m6 9 6 6 6-6"/>',
   horloge: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>',
   lien: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   soleil: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
@@ -841,6 +851,172 @@ function modeHorsConnexion() {
   rendreHorsLigne(c)
 }
 
+// ── Les images et photos du PC (8 déc.) : une rangée sur l'accueil, la grille par mois, le plein écran ──
+// Le PC envoie des images réduites et réencodées : ni chemin, ni lieu, ni appareil photo.
+const IMG = { liste: [], page: 0, suite: false, total: 0, favoris: false, enCours: false }
+const imagesPc = new Map()
+/** L'adresse (en mémoire) d'une image ; les vignettes restent, les grandes aussi dans la limite de vingt. */
+function urlImage(id, grande) {
+  const cle = (grande ? 'g' : 'v') + id
+  if (!imagesPc.has(cle)) {
+    imagesPc.set(cle, fetch('/api/v1/images/' + encodeURIComponent(id) + (grande ? '' : '/vignette'), { headers: { Authorization: 'Bearer ' + jeton } })
+      .then((r) => (r.ok ? r.blob() : null)).then((b) => (b ? URL.createObjectURL(b) : null)).catch(() => null)
+      .then((u) => { if (!u) imagesPc.delete(cle); return u }))
+    const grandes = [...imagesPc.keys()].filter((k) => k[0] === 'g')
+    if (grandes.length > 20) { const k = grandes[0]; imagesPc.get(k).then((u) => u && URL.revokeObjectURL(u)); imagesPc.delete(k) }
+  }
+  return imagesPc.get(cle)
+}
+const guetteurImages = 'IntersectionObserver' in window ? new IntersectionObserver((l) => {
+  for (const x of l) if (x.isIntersecting) { guetteurImages.unobserve(x.target); chargerImage(x.target) }
+}, { rootMargin: '400px' }) : null
+const chargerImage = (img) => urlImage(img.dataset.image).then((u) => { if (u) img.src = u })
+/** Une photo de la grille : un carré, qu'on touche pour l'ouvrir. */
+function tuileImage(e, liste, k) {
+  const img = el('img', { alt: '', src: IMAGE_VIDE, 'data-image': e.id, decoding: 'async' })
+  if (guetteurImages) guetteurImages.observe(img)
+  else chargerImage(img)
+  return el('button', { class: 'photo', 'aria-label': e.nom || T('images.une'), onclick: () => ouvrirPhoto(liste, k) }, img, e.favori ? el('i', { class: 'photo__coeur' }, icone('coeur')) : null)
+}
+
+async function accueilImages(c) {
+  if (!capacites.modules.images) return
+  const r = await api('/api/v1/images').catch(() => null)
+  if (!r || !r.elements.length || !c.isConnected) return
+  const l = r.elements.slice(0, 15)
+  remplir(c, titreSection(T('images.titre'), { texte: T('images.tout', { n: r.total }), faire: ouvrirImages }), el('div', { class: 'carrousel carrousel--photos' }, l.map((e, k) => tuileImage(e, l, k))))
+}
+
+const ouvrirImages = () => ouvrirPage(rendreImages)
+const nomMois = (m) => {
+  const d = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1)
+  const t = d.toLocaleDateString(document.documentElement.lang || 'fr', { month: 'long', year: 'numeric' })
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
+async function rendreImages(c) {
+  const ici_ = pile.at(-1)
+  Object.assign(IMG, { liste: [], page: 0, suite: false, enCours: false })
+  const grille = el('div')
+  const fin = el('div', { class: 'photos-fin' })
+  let moisPose = ''
+  let zone = null
+  const charger = async () => {
+    if (IMG.enCours) return
+    IMG.enCours = true
+    const favoris = IMG.favoris
+    try {
+      const r = await api('/api/v1/images?page=' + IMG.page + (favoris ? '&favoris=1' : ''))
+      if (pile.at(-1) !== ici_ || favoris !== IMG.favoris) return
+      for (const e of r.elements) {
+        if (e.mois !== moisPose) {
+          moisPose = e.mois
+          zone = el('div', { class: 'grille-photos' })
+          grille.append(el('h2', { class: 'titre-section', texte: nomMois(e.mois) }), zone)
+        }
+        IMG.liste.push(e)
+        zone.append(tuileImage(e, IMG.liste, IMG.liste.length - 1))
+      }
+      IMG.page++
+      IMG.suite = r.suite
+      IMG.total = r.total
+      if (!IMG.liste.length) remplir(grille, el('p', { class: 'discret', texte: T('images.aucune') }))
+    } finally { IMG.enCours = false }
+  }
+  const puce = (favoris, texte, ic) => el('button', { class: 'puce', role: 'tab', 'aria-selected': String(IMG.favoris === favoris), onclick: () => { if (IMG.favoris !== favoris) { IMG.favoris = favoris; montrerPage() } } }, icone(ic), texte)
+  const tete = el('div', { class: 'photos-tete' }, el('h1', { class: 'titre-page', texte: T('images.titre') }),
+    capacites.modules.photos ? el('button', { class: 'tete__bouton', 'aria-label': T('photos.envoyer'), title: T('photos.envoyer'), onclick: choisirPhotos }, icone('partager')) : null)
+  await charger()
+  if (pile.at(-1) !== ici_) return
+  remplir(c, tete, el('div', { class: 'puces puces--filtre', role: 'tablist' }, puce(false, T('images.toutes'), 'vitrine'), puce(true, T('images.favoris'), 'coeur')), grille, fin)
+  const suite = async () => { if (IMG.suite) await charger().catch((e) => etat(e.message, false)) }
+  if ('IntersectionObserver' in window) {
+    // Le bas de la grille approche : la suite arrive. Re-guetté après chaque page (elle peut être courte).
+    const o = new IntersectionObserver(async (l) => {
+      if (!l.some((x) => x.isIntersecting)) return
+      if (!fin.isConnected || !IMG.suite) { o.disconnect(); return }
+      o.unobserve(fin)
+      await suite()
+      if (fin.isConnected) o.observe(fin)
+    }, { rootMargin: '800px' })
+    o.observe(fin)
+  } else fin.append(el('button', { class: 'bouton bouton--doux', texte: T('images.plus'), onclick: suite }))
+}
+
+// Le plein écran : glisser passe à la voisine, glisser vers le bas (ou Retour) le referme.
+let visio = null
+function fermerPhoto(dejaRevenu) {
+  if (!visio) return
+  document.removeEventListener('keydown', visio.touches)
+  visio.boite.remove()
+  visio = null
+  document.body.classList.remove('photo-ouverte')
+  if (!dejaRevenu) history.back()
+}
+function ouvrirPhoto(liste, k) {
+  let rang = k
+  const img = el('img', { alt: '', draggable: 'false' })
+  const compte = el('span', { class: 'visio__compte' })
+  const montrer = async (n) => {
+    if (n < 0 || n >= liste.length) return
+    rang = n
+    const e = liste[n]
+    img.alt = e.nom || ''
+    img.style.transform = ''
+    compte.textContent = n + 1 + ' / ' + (liste === IMG.liste ? IMG.total : liste.length)
+    // La vignette tout de suite, la grande dès qu'elle arrive.
+    const petite = await urlImage(e.id)
+    if (rang !== n || !visio) return
+    img.src = petite || IMAGE_VIDE
+    const grande = await urlImage(e.id, true)
+    if (rang === n && visio && grande) img.src = grande
+    for (const v of [n + 1, n - 1]) if (liste[v]) urlImage(liste[v].id, true)
+  }
+  const touches = (ev) => {
+    if (ev.key === 'Escape') fermerPhoto()
+    else if (ev.key === 'ArrowRight') montrer(rang + 1)
+    else if (ev.key === 'ArrowLeft') montrer(rang - 1)
+  }
+  let d = null
+  const scene = el('div', { class: 'visio__scene',
+    ontouchstart: (ev) => { d = ev.touches.length === 1 ? { x: ev.touches[0].clientX, y: ev.touches[0].clientY } : null },
+    ontouchmove: (ev) => { if (!d || ev.touches.length > 1) { d = null; img.style.transform = ''; return } img.style.transform = 'translate(' + (ev.touches[0].clientX - d.x) + 'px,' + Math.max(0, ev.touches[0].clientY - d.y) + 'px)' },
+    ontouchend: (ev) => {
+      if (!d) return
+      const dx = ev.changedTouches[0].clientX - d.x
+      const dy = ev.changedTouches[0].clientY - d.y
+      d = null
+      img.style.transform = ''
+      if (dy > 110 && dy > Math.abs(dx)) fermerPhoto()
+      else if (dx < -50) montrer(rang + 1)
+      else if (dx > 50) montrer(rang - 1)
+    } }, img)
+  const boite = el('div', { class: 'visio', role: 'dialog', 'aria-modal': 'true', 'aria-label': T('images.une') },
+    el('div', { class: 'visio__haut' }, el('button', { class: 'visio__bouton', 'aria-label': T('images.fermer'), onclick: () => fermerPhoto() }, icone('fermer')), compte,
+      el('button', { class: 'visio__bouton', 'aria-label': T('images.partager'), onclick: () => partagerPhoto(liste[rang]) }, icone('partager'))),
+    scene,
+    el('button', { class: 'visio__bouton visio__cote visio__cote--g', 'aria-label': T('images.precedente'), onclick: () => montrer(rang - 1) }, icone('gauche')),
+    el('button', { class: 'visio__bouton visio__cote visio__cote--d', 'aria-label': T('images.suivante'), onclick: () => montrer(rang + 1) }, icone('droite')))
+  visio = { boite, touches }
+  document.body.append(boite)
+  document.body.classList.add('photo-ouverte')
+  document.addEventListener('keydown', touches)
+  history.pushState({ entube: 'photo' }, '')
+  boite.querySelector('button').focus({ preventScroll: true })
+  montrer(k)
+}
+/** La photo vers une application du téléphone (ou enregistrée dans ses photos), sinon téléchargée. */
+async function partagerPhoto(e) {
+  const u = await urlImage(e.id, true)
+  if (!u) return etat(T('injoignable'), false)
+  const b = await fetch(u).then((r) => r.blob())
+  const nom = (e.nom || 'photo').replace(/\.[a-z0-9]{2,5}$/i, '') + '.jpg'
+  const f = typeof File === 'function' ? new File([b], nom, { type: b.type || 'image/jpeg' }) : null
+  if (f && navigator.canShare && navigator.canShare({ files: [f] })) return navigator.share({ files: [f] }).catch(() => null)
+  const a = el('a', { href: u, download: nom })
+  document.body.append(a)
+  a.click()
+  a.remove()
+}
 // ── Les onglets (maquette v2 du 1er déc.) : Accueil, Musique, Vidéos, Sharo, Rechercher ─────────────
 // Chaque fonction a une seule place : le ▶ est sur la pochette, l'endroit où ça joue se choisit au mini-lecteur,
 // les actions d'un titre ou d'un album sont dans une seule feuille.
@@ -850,10 +1026,12 @@ async function vueAccueil() {
   const vue = $('#vue')
   const recents = el('div')
   const ajouts = el('div')
-  remplir(vue, invitationIos(), el('div', { id: 'reprise' }), recents, ajouts, el('div', { id: 'activitePc' }), boutonPhotos())
+  const images = el('div')
+  remplir(vue, invitationIos(), el('div', { id: 'reprise' }), recents, ajouts, images, el('div', { id: 'activitePc' }), capacites.modules.images ? null : boutonPhotos())
   majReprise(true)
   majActivitePc()
   if (!capacites.modules.bibliotheque) return
+  accueilImages(images)
   api('/api/v1/raccourcis').then((r) => {
     const l = (r.recents || []).slice(0, 12)
     if (l.length) remplir(recents, titreSection(T('raccourcis.recents')), el('div', { class: 'carrousel' }, l.map((e) => tuileTitre(e, l))))
@@ -1382,6 +1560,7 @@ function rendreReglages(c) {
       capacites.modules.streaming ? ligneReglage('film', 'var(--accent)', T('reglages.qualite'), T('reglages.qualite.' + qualite), () => pageReglage(T('reglages.qualite'), choixQualite)) : null,
       capacites.modules.streaming ? ligneReglage('musique', '#16a34a', T('reglages.sansBlanc'), prefs.sansBlanc ? T('reglages.sansBlancGarde', { s: texteSilence(prefs.silenceGarde) }) : T('reglages.sansBlancNon'), () => pageReglage(T('reglages.sansBlanc'), choixSansBlanc)) : null,
       ligneReglage('telecharger', '#0ea5e9', T('reglages.telechargements'), T('horsLigne.resume', { n: HL.liste.length, taille: octets(HL.liste.reduce((n, e) => n + (e.taille || 0), 0)) }), () => pageReglage(T('reglages.telechargements'), () => { const d = el('div', { class: 'hors-ligne' }); rendreHorsLigne(d); return d })),
+      capacites.modules.sharo ? ligneReglage('cloche', '#e11d48', T('alertes.titre'), null, () => pageReglage(T('alertes.titre'), carteAlertes)) : null,
       ligneReglage('disque', '#f59e0b', T('donnees.titre'), null, () => pageReglage(T('donnees.titre'), carteDonnees))),
     el('div', { class: 'groupe-reglages' },
       installee() ? null : ligneReglage('installer', '#475569', T('installer.titre'), null, () => pageReglage(T('installer.titre'), carteInstallation)),
@@ -1647,6 +1826,7 @@ async function montrerPage() {
 const ouvrirPage = (rendu) => { pile.push(rendu); history.pushState({ entube: 'page' }, ''); montrerPage() }
 // Le bouton Retour du téléphone (§ 19.2) : il referme le lecteur, puis remonte la pile des pages.
 window.addEventListener('popstate', () => {
+  if (visio) return fermerPhoto(true)
   if (L.feuille && !L.feuille.hidden) return fermerFeuille(true)
   if (!$('#lecteur').hidden) return fermerLecteur(true)
   if (pile.length) { pile.pop(); montrerPage() }
@@ -3366,8 +3546,22 @@ function construireMolette() {
   brancherRoue()
 }
 
+/** Karaoké : les paroles prennent tout l'écran ; toucher l'écran rappelle le titre et les icônes quelques secondes. */
+function molKaraoke(oui) {
+  const e = MOL.corps.parentElement
+  if (oui === e.hasAttribute('data-karaoke')) return
+  e.toggleAttribute('data-karaoke', oui)
+  if (oui) molOutils()
+}
+function molOutils() {
+  const e = MOL.corps.parentElement
+  if (!e.hasAttribute('data-karaoke')) return
+  e.toggleAttribute('data-outils', true)
+  clearTimeout(molOutils.m)
+  molOutils.m = setTimeout(() => e.removeAttribute('data-outils'), 3500)
+}
 /** Une petite icône de la ligne du bas : allumée (`aria-pressed`) quand ce qu'elle règle est en marche. */
-const molIcone = (nom, libelle, action) => el('button', { class: 'mol-icone', 'aria-label': libelle, title: libelle, onclick: (ev) => { ev.stopPropagation(); molCran(); action() } }, icone(nom))
+const molIcone = (nom, libelle, action) => el('button', { class: 'mol-icone', 'aria-label': libelle, title: libelle, onclick: (ev) => { ev.stopPropagation(); molCran(); molOutils(); action() } }, icone(nom))
 function molMajIcones() {
   const i = MOL.icones
   if (!i) return
@@ -3384,7 +3578,7 @@ function molMajIcones() {
   i.file.hidden = !(m.lecteur || surTelephone())
   i.aleatoire.hidden = !(m.lecteur || surTelephone())
 }
-/** Les paroles sur l'écran « En lecture » : la ligne en cours (et sa traduction), la suivante en retrait. */
+/** Le karaoké : les paroles sur tout l'écran de la molette, à la place de la pochette et des barres. */
 function molBasculerParoles() {
   prefs.molParoles = !prefs.molParoles
   garderPrefs()
@@ -3438,6 +3632,7 @@ async function molLignes(n) {
       { texte: T('molette.lecture'), ouvre: { type: 'lecture' } },
       m.bibliotheque && { texte: T('raccourcis.recents'), ouvre: { type: 'recents' } },
       m.bibliotheque && { texte: T('raccourcis.favoris'), ouvre: { type: 'favoris' } },
+      m.images && { texte: T('images.titre'), action: ouvrirImages },
       (m.lecteur || surTelephone()) && { texte: T('lecture.file'), ouvre: { type: 'file', titre: T('lecture.file') } },
       // Sharo, Rechercher et Réglages : par les onglets et l'engrenage, toujours là (maquette v2).
     ].filter(Boolean)
@@ -3599,6 +3794,7 @@ async function molDessiner() {
   molMajOu()
   molMajIcones()
   if (n.type === 'lecture') return molDessinerLecture()
+  molKaraoke(false)
   const g = ++MOL.generation
   if (!MOL.corps.querySelector('.mol-liste')) MOL.corps.replaceChildren(el('p', { class: 'mol-attente', texte: T('chargement') }))
   let l
@@ -3627,7 +3823,7 @@ async function molDessiner() {
 }
 function molDessinerLecture() {
   const v = etatAffiche()
-  if (!v || !v.titre) return MOL.corps.replaceChildren(el('p', { class: 'mol-attente', texte: T('accueil.rien') }))
+  if (!v || !v.titre) { molKaraoke(false); return MOL.corps.replaceChildren(el('p', { class: 'mol-attente', texte: T('accueil.rien') })) }
   // Les paroles se montrent pour un morceau seulement (pas pour un film) ; allumées ou éteintes, l'écran se refait.
   const avecParoles = !!prefs.molParoles && v.genre !== 'video' && !enVideo()
   const forme = String(v.id) + (avecParoles ? '+paroles' + (prefs.parolesTraduites ? '+trad' : '') : '')
@@ -3636,19 +3832,23 @@ function molDessinerLecture() {
     MOL.corps.dataset.id = forme
     MOL.lecture = { image: vignette(v.id, 'mol-pochette'), titre: el('b'), artiste: el('span'), ou: el('span', { class: 'mol-joue' }), barre: el('i'), ecoule: el('span'), reste: el('span'), vol: el('i'), volNombre: el('span'), paroles: avecParoles ? el('div', { class: 'mol-paroles', 'aria-live': 'off' }) : null, lignes: null, courante: -2 }
     const x = MOL.lecture
-    MOL.corps.replaceChildren(el('div', { class: 'mol-lecture' + (avecParoles ? ' mol-lecture--paroles' : '') },
+    x.infos = el('div', { class: 'mol-infos' })
+    // Karaoké : rien que les paroles, sur la pochette floutée, et un filet pour l'avancement. La molette, elle, ne change pas.
+    if (avecParoles) MOL.corps.replaceChildren(el('div', { class: 'mol-lecture mol-lecture--paroles' }, el('div', { class: 'mol-karaoke__fond', 'aria-hidden': 'true' }, x.image), x.paroles, el('div', { class: 'mol-progression' }, x.barre)))
+    else MOL.corps.replaceChildren(el('div', { class: 'mol-lecture' },
       x.image, el('div', { class: 'mol-lecture__textes' }, x.titre, x.artiste, x.ou),
       el('div', { class: 'mol-progression' }, x.barre), el('div', { class: 'mol-temps' }, x.ecoule, x.reste),
-      x.paroles,
       el('div', { class: 'mol-volume' }, icone('volumeBas'), el('div', { class: 'mol-progression' }, x.vol), x.volNombre),
-      avecParoles ? null : el('p', { class: 'mol-aide', texte: T('molette.aideBasculer') })),
-      x.infos = el('div', { class: 'mol-infos' }))
+      el('p', { class: 'mol-aide', texte: T('molette.aideBasculer') })),
+      x.infos)
+    molKaraoke(avecParoles)
     if (avecParoles) molChargerParoles(v.id)
     brancherGlisserLecture(MOL.corps.firstChild)
     const id = v.id
     infosDe(id).then((e) => { if (e && e.genre === 'video' && MOL.corps.dataset.id === String(id)) x.infos.replaceChildren(blocInfosFilm(e)) })
   }
   const x = MOL.lecture
+  MOL.titre.textContent = avecParoles ? v.titre : molTitre(molNoeud())
   x.titre.textContent = v.titre
   x.artiste.textContent = v.artiste || ''
   x.ou.textContent = molOuTexte()
@@ -3668,6 +3868,7 @@ function molChargerParoles(id) {
   x.paroles.replaceChildren(el('span', { class: 'mol-paroles__suite', texte: T('chargement') }))
   parolesDe(id).then((p) => {
     if (MOL.lecture !== x) return
+    if (p.erreur || (!p.datees && !p.texte)) molKaraoke(false)
     if (p.erreur || (!p.datees && !p.texte)) return x.paroles.replaceChildren(el('span', { class: 'mol-paroles__suite', texte: p.erreur || T('paroles.aucune') }))
     const trad = traductionMontree(p)
     // Traduction allumée mais pas (encore) là : le PC la fait, ou dit pourquoi il ne peut pas.
@@ -3676,32 +3877,43 @@ function molChargerParoles(id) {
       if (!p.traduction || p.enCours) x.note = T(p.enCours ? 'paroles.traductionEnCours' : p.peutTraduire ? 'paroles.traduire' : 'paroles.traduirePc')
     }
     if (p.datees) {
-      x.lignes = p.lignes.map((l, i) => ({ debut: l.debut, texte: l.texte || '♪', trad: trad && trad[i] && trad[i].trim() ? trad[i] : '' }))
+      x.lignes = p.lignes.map((l, i) => {
+        // Les mots ne s'allument un à un que si la source les date ; sinon, la ligne entière.
+        const mots = (l.mots || []).map(([debut, texte]) => ({ debut, el: el('span', { class: 'mol-karaoke__mot', texte }) }))
+        const ligne = el('p', { class: 'mol-karaoke__ligne' }, ...(mots.length ? mots.map((m) => m.el) : [l.texte || '♪']), trad && trad[i] && trad[i].trim() ? el('small', { texte: trad[i] }) : null)
+        return { debut: l.debut, mots, el: ligne }
+      })
+      x.piste = el('div', { class: 'mol-karaoke__piste' }, x.lignes.map((l) => l.el))
+      remplir(x.paroles, x.note ? el('p', { class: 'mol-paroles__note', texte: x.note }) : null, x.piste)
       x.courante = -2
-      const v = etatAffiche()
-      molMajParoles(v ? Math.min(Math.max(1, v.duree || 0), v.position || 0) : 0)
+      // Suivi de près (la page ne se redessine que deux fois par seconde), tant que cet écran est là.
+      const suivre = () => { const v = etatAffiche(); if (v) molMajParoles(Math.min(Math.max(1, v.duree || 0), v.position || 0)) }
+      suivre()
+      const i = setInterval(() => { if (MOL.lecture !== x || !x.piste.isConnected) return clearInterval(i); if (!document.hidden && MOL.el && !MOL.el.hidden) suivre() }, 120)
     } else {
       x.paroles.classList.add('mol-paroles--texte')
       remplir(x.paroles, x.note ? el('p', { class: 'mol-paroles__note', texte: x.note }) : null, ...p.texte.split('\n').map((l, i) => el('p', {}, l.trim() ? l : '\u00a0', trad && trad[i] && trad[i].trim() ? el('small', { texte: trad[i] }) : null)))
     }
   })
 }
-/** La ligne en cours (à `p` secondes) en clair, sa traduction dessous, la suivante en retrait. */
+/** La ligne en cours (à `p` secondes) au milieu de l'écran, en grand ; ses mots s'allument s'ils sont datés. */
 function molMajParoles(p) {
   const x = MOL.lecture
   if (!x || !x.lignes) return
   const t = p * 1000 + 250
   let k = -1
   for (let i = 0; i < x.lignes.length && x.lignes[i].debut <= t; i++) k = i
-  if (k === x.courante) return
-  x.courante = k
-  const l = x.lignes[k]
-  const suite = x.lignes[k + 1]
-  // `remplir` écarte les parties absentes : `replaceChildren(null)` écrirait « null » à l'écran (vu le 3 déc.).
-  remplir(x.paroles,
-    el('b', { class: 'mol-paroles__ligne', texte: l ? l.texte : '♪' }),
-    l && l.trad ? el('span', { class: 'mol-paroles__trad', texte: l.trad }) : x.note ? el('span', { class: 'mol-paroles__note', texte: x.note }) : null,
-    suite ? el('span', { class: 'mol-paroles__suite', texte: suite.texte }) : null)
+  const haut = x.paroles.clientHeight
+  if (k !== x.courante || haut !== x.haut) {
+    const avant = x.lignes[x.courante]
+    if (avant) { avant.el.removeAttribute('aria-current'); avant.mots.forEach((m) => m.el.classList.remove('dit')) }
+    x.courante = k
+    x.haut = haut
+    if (k >= 0) x.lignes[k].el.setAttribute('aria-current', 'true')
+    const e = x.lignes[Math.max(0, k)].el
+    x.piste.style.transform = `translateY(${Math.round(haut / 2 - e.offsetTop - e.offsetHeight / 2)}px)`
+  }
+  if (k >= 0) for (const m of x.lignes[k].mots) m.el.classList.toggle('dit', m.debut <= t)
 }
 const molOuTexte = () => { const tel = surTelephone(); const dif = !tel && lecteur && lecteur.diffusion; return T(enVideo() ? 'lecture.regardeSur' : 'lecture.joueSur', { ou: tel ? T('ici.ceTelephone') : dif ? dif.nom : T('lecture.cePc') }) }
 function molMajOu() {
@@ -3796,6 +4008,8 @@ function molVolume(sens) {
   const base = MOL.volume ?? Math.round((v && v.volume) ?? 100)
   MOL.volume = Math.max(0, Math.min(100, base + sens * 4))
   molDessinerLecture()
+  // En karaoké, la barre du son n'est pas à l'écran : le niveau se dit.
+  if (MOL.lecture && MOL.lecture.paroles) molBulle('🔊 ' + MOL.volume + ' %')
   molCran()
   if (ici.media) { reglerVolumeIci(MOL.volume); return }
   if (MOL.minuterieVolume) return
@@ -3928,6 +4142,7 @@ function brancherGlisserLecture(zone) {
     molReveillerClic()
     if (dx < -80) molBasculer('telephone')
     else if (dx > 80) molBasculer('pc')
+    else molOutils()
   }
   zone.addEventListener('pointerup', fin)
   zone.addEventListener('pointercancel', fin)
@@ -3984,6 +4199,377 @@ function brancherLigneMolette(li) {
   })
 }
 
+// ── Les notifications : sur le téléphone, application fermée (Web Push), et en bandeau quand elle est ouverte ──
+const AL = { n: null, bandeau: null }
+const peutAlerter = () => window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+const octetsDe = (b) => Uint8Array.from(atob(b.replace(/-/g, '+').replace(/_/g, '/')), (x) => x.charCodeAt(0))
+const abonnementIci = async () => (await navigator.serviceWorker.ready).pushManager.getSubscription()
+
+/** Réglages ▸ Notifications : un interrupteur, un essai ; sinon, pourquoi ce n'est pas possible ici. */
+function carteAlertes() {
+  const c = el('div', { class: 'carte' })
+  if (!peutAlerter()) {
+    // Sur un iPhone, seule l'application posée sur l'écran d'accueil peut notifier ; ailleurs, il faut la page en HTTPS.
+    const ios = surIos() && window.isSecureContext && !installee()
+    remplir(c, el('p', { texte: T(ios ? 'alertes.ios' : 'alertes.https') }), ios ? etapesIos() : null)
+    return c
+  }
+  const dire = el('p', { class: 'discret', role: 'status' })
+  const essai = el('button', { class: 'bouton bouton--doux', hidden: true, texte: T('alertes.essai') })
+  essai.addEventListener('click', () => api('/api/v1/alertes/essai', { methode: 'POST', corps: {} }).then(() => { dire.textContent = T('alertes.essaiParti') }, (x) => { dire.textContent = x.message }))
+  const b = interrupteur(false, async (v) => {
+    try {
+      dire.textContent = ''
+      if (v) await abonner()
+      else await desabonner()
+      essai.hidden = !v
+    } catch (x) {
+      b.setAttribute('aria-checked', 'false')
+      essai.hidden = true
+      dire.textContent = Notification.permission === 'denied' ? T('alertes.refuse') : x.message || String(x)
+    }
+  }, T('alertes.titre'))
+  Promise.all([api('/api/v1/alertes'), abonnementIci()]).then(([r, s]) => {
+    const oui = !!(r.abonne && s && Notification.permission === 'granted')
+    b.setAttribute('aria-checked', String(oui))
+    essai.hidden = !oui
+  }).catch((x) => { dire.textContent = x.message })
+  remplir(c, el('div', { class: 'menu-ligne' }, icone('cloche'), el('span', { texte: T('alertes.recevoir') }), b), el('p', { class: 'discret', texte: T('alertes.aide') }), el('div', { class: 'rangee' }, essai), dire)
+  return c
+}
+async function abonner() {
+  // L'autorisation d'abord : l'iPhone ne la demande qu'à la suite immédiate d'un toucher.
+  if ((await Notification.requestPermission()) !== 'granted') throw new Error(T('alertes.refuse'))
+  const r = await api('/api/v1/alertes')
+  const sw = await navigator.serviceWorker.ready
+  // Un ancien abonnement, pris avec une autre clé (un autre PC), empêcherait le nouveau.
+  const ancien = await sw.pushManager.getSubscription()
+  if (ancien) await ancien.unsubscribe()
+  const s = await sw.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: octetsDe(r.cle) })
+  await api('/api/v1/alertes', { methode: 'POST', corps: { abonnement: s.toJSON() } })
+}
+async function desabonner() {
+  await api('/api/v1/alertes', { methode: 'POST', corps: { abonnement: null } })
+  const s = await abonnementIci()
+  if (s) await s.unsubscribe()
+}
+
+/** Ce qui vient d'arriver, dit dans la page ouverte (sauf ce qu'elle montre déjà). */
+async function verifierAlertes() {
+  const premiere = AL.n === null
+  const r = await api('/api/v1/alertes' + (premiere ? '' : '?depuis=' + AL.n)).catch(() => null)
+  if (!r) return
+  // Le PC a redémarré : il recompte depuis le début.
+  if (!premiere && r.dernier < AL.n) { AL.n = r.dernier; return }
+  AL.n = r.dernier
+  if (premiere) return
+  const ici = SH.page && pile.at(-1) === SH.page.de ? (SH.page.ami ? 'ami:' + SH.page.ami : SH.page.hub ? 'hub:' + SH.page.hub : '') : ''
+  const a = r.alertes.filter((x) => !x.ou || x.ou !== ici).at(-1)
+  if (a) bandeauAlerte(a)
+}
+function bandeauAlerte(a) {
+  if (AL.bandeau) AL.bandeau.remove()
+  const b = el('button', { class: 'alerte-bandeau', role: 'status', onclick: () => { b.remove(); ouvrirCible(a.ou) } }, el('span', { class: 'alerte-bandeau__ic' }, icone(a.ou.startsWith('hub:') ? 'hub' : 'bulle')), el('span', { texte: a.corps }))
+  AL.bandeau = b
+  document.body.append(b)
+  setTimeout(() => b.remove(), 6000)
+}
+
+/** Là où mène une notification : « ami:<id> » sa conversation, « hub:<id> » le hub. */
+async function ouvrirCible(ou) {
+  const [genre, id] = String(ou || '').split(':')
+  if (!capacites || !capacites.modules.sharo) return
+  fermerPages()
+  afficher('sharo')
+  if (genre === 'hub' && id && capacites.modules.hubs) return ouvrirDiscussion(id)
+  if (genre !== 'ami' || !id) return
+  if (!SH.e) SH.e = await api('/api/v1/sharo').catch(() => null)
+  const a = SH.e && (SH.e.amis || []).find((x) => x.id === id)
+  if (a) ouvrirConversation(a)
+}
+/** L'application ouverte par une notification : l'adresse dit où aller. */
+function suivreCible() {
+  const ou = (location.hash.match(/[#&]o=([^&]+)/) || [])[1]
+  if (!ou) return
+  history.replaceState(history.state, '', location.pathname + location.search)
+  ouvrirCible(decodeURIComponent(ou))
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (ev) => { if (ev.data && ev.data.type === 'entube-ouvrir') ouvrirCible(ev.data.ou) })
+// ── Les profils Sharo (maquette du 8 déc.) : celui d'un ami, le mien, et le modifier ──
+// Les mêmes couleurs que sur le PC et dans le moteur (`fiche.rs`).
+const COULEURS_PROFIL = [['#a8134a', 'rose'], ['#a3470c', 'brique'], ['#6e5a0b', 'ocre'], ['#1f7a5c', 'sapin'], ['#1c6785', 'lagon'], ['#3f5fb0', 'bleu'], ['#8a3d9e', 'prune'], ['#50545f', 'ardoise']]
+const GENRES_PROFIL = { album: 'album', audio: 'musique', video: 'film' }
+// La photo ou la bannière d'un profil, gardée pour la visite : redemandée seulement si son empreinte change.
+const imagesProfil = new Map()
+function imageProfil(id, genre, empreinte) {
+  const cle = [id, genre, empreinte].join('|')
+  if (!imagesProfil.has(cle)) imagesProfil.set(cle, api('/api/v1/sharo/profil/image?genre=' + genre + (id ? '&ami=' + encodeURIComponent(id) : '')).then((r) => r.donnees || null).catch(() => { imagesProfil.delete(cle); return null }))
+  return imagesProfil.get(cle)
+}
+/** Un avatar : la photo si la personne en a une, sinon son initiale sur sa couleur. `id` vide : moi. */
+function avatarProfil(p, classe) {
+  const a = avatar(p.pseudo, p.id, classe)
+  if (p.couleur) a.style.background = p.couleur
+  if (p.photo) imageProfil(p.moi ? '' : p.id, 'photo', p.photo).then((d) => { if (d) a.replaceChildren(el('img', { src: d, alt: '' })) })
+  return a
+}
+const ouvrirProfil = (id) => ouvrirPage((c) => rendreProfil(c, id))
+
+async function rendreProfil(c, id) {
+  const ici = pile.at(-1)
+  let sig = ''
+  // La version gardée sur le PC d'abord (aussitôt, même si l'ami est absent), puis relue auprès de lui.
+  const charger = async (garde) => {
+    const p = await api('/api/v1/sharo/profil?' + new URLSearchParams({ ...(id ? { ami: id } : {}), ...(garde ? { garde: '1' } : {}) }))
+    const s = JSON.stringify(p)
+    if (pile.at(-1) !== ici || s === sig) return
+    sig = s
+    dessinerProfil(c, p)
+  }
+  SH.page = { de: ici, f: () => charger(true) }
+  await charger(true)
+  if (id) charger(false).catch(() => null)
+}
+
+/** La tête : la bannière, la photo au milieu, le nom, la phrase du moment, la ligne d'état. */
+function teteProfil(p, boutons, etatTexte) {
+  const f = p.fiche || {}
+  const ban = el('div', { class: 'profil-m__ban' })
+  if (p.bandeau) imageProfil(p.moi ? '' : p.id, 'bandeau', p.bandeau).then((d) => { if (d) ban.prepend(el('img', { src: d, alt: '' })) })
+  ban.append(el('div', { class: 'profil-m__haut' }, boutons))
+  return [ban, el('div', { class: 'profil-m__qui' },
+    el('span', { class: 'avatar-presence' }, avatarProfil({ ...p, couleur: f.couleur }, 'avatar--profil'), p.moi ? null : el('i', { class: 'presence-point', 'data-en-ligne': String(!!p.enLigne) })),
+    el('h1', { texte: p.pseudo || '?' }),
+    f.phrase ? el('p', { class: 'profil-m__phrase', texte: T('profil.guillemets', { texte: f.phrase }) }) : null,
+    el('p', { class: 'discret' }, etatTexte))]
+}
+const sectionProfil = (titre, ...corps) => el('section', { class: 'profil-m__sec' }, titre instanceof Node ? titre : el('h2', { class: 'titre-section', texte: titre }), ...corps)
+const chipsProfil = (noms) => el('div', { class: 'puces' }, noms.map((n) => el('span', { class: 'puce puce--fixe', texte: n })))
+const ligneProfil = (nom, valeur) => el('div', { class: 'reglage' }, el('span', { class: 'reglage__texte' }, el('b', { texte: nom })), el('span', { class: 'discret', texte: valeur }))
+/** Une œuvre en vignette : son image (ou l'icône de son genre), son titre, l'artiste ; `pied` dessous. */
+function oeuvreProfil(x, image, pied) {
+  return el('div', { class: 'oeuvre' }, el('span', { class: 'oeuvre__image' + (x.genre === 'video' ? ' oeuvre__image--haute' : '') }, image ? (image instanceof Node ? image : el('img', { src: image, alt: '' })) : icone(GENRES_PROFIL[x.genre] || 'musique')),
+    el('b', { texte: x.titre }), el('small', { texte: [x.artiste, x.annee].filter(Boolean).join(' · ') || T('profil.genre.' + x.genre) }), pied || null)
+}
+/** « Demander » : les fichiers de cette œuvre vont sur le PC. */
+function boutonDemander(p, x) {
+  if (x.aussi) return el('small', { class: 'oeuvre__aussi' }, icone('coche'), T('profil.aussi'))
+  if (p.moi || !(x.ids || []).length) return null
+  const b = el('button', { class: 'bouton bouton--doux bouton--petit', texte: T('profil.demander') })
+  b.addEventListener('click', async () => {
+    if (!confirm(T('destination.pc', { titre: x.titre }))) return
+    const tout = async () => { for (const id of x.ids) await api('/api/v1/sharo/telecharger', { methode: 'POST', corps: { ami: p.id, id } }); return true }
+    if (await gesteSharo(tout(), b, T('sharo.demande'))) { b.textContent = T('profil.demande'); b.disabled = true }
+  })
+  return b
+}
+
+function dessinerProfil(c, p) {
+  const f = p.fiche || {}
+  const m = capacites.modules
+  const images = p.images || {}
+  const nAmis = ((SH.e && SH.e.amis) || []).length
+  const jour = (s) => new Date(s * 1000).toLocaleDateString(lang(), { day: 'numeric', month: 'long', year: 'numeric' })
+  const etatTexte = p.moi
+    ? T(nAmis > 1 ? 'profil.visiblePar' : nAmis === 1 ? 'profil.visibleParUn' : 'profil.visibleParAucun', { n: nAmis })
+    : [p.enLigne ? T('profil.enLigne') : p.vuLe ? T('profil.vuLe', { date: jour(p.vuLe) }) : T('profil.horsLigne'), p.ajouteLe ? T('profil.amiDepuis', { date: jour(p.ajouteLe) }) : null, p.confiance ? T('profil.confiance') : null].filter(Boolean).join(' · ')
+  const boutons = p.moi
+    ? (sharoEcrit() ? el('button', { class: 'profil-m__pilule', onclick: () => modifierProfil(p) }, icone('crayon'), T('profil.modifier')) : null)
+    : el('button', { class: 'tete__bouton', 'aria-label': T('profil.plus'), title: T('profil.plus'), onclick: () => feuilleAmi(p) }, icone('plus'))
+  const geste = (ic, nom, faire, plein) => el('button', { class: 'profil-m__geste' + (plein ? ' profil-m__geste--plein' : ''), onclick: faire }, icone(ic), nom)
+  const parts = teteProfil(p, boutons, etatTexte)
+  if (!p.moi) {
+    parts.push(el('div', { class: 'profil-m__gestes' },
+      geste('bulle', T('profil.message'), () => ouvrirConversation(p), true),
+      geste('vitrine', T('profil.bibliotheque'), () => ouvrirPage((q) => rendreCatalogueAmi(q, p))),
+      m.partages ? geste('partager', T('sharo.partager'), () => ouvrirPage((q) => rendreChoisirOeuvre(q, { titre: T('sharo.partager'), rayons: ['album'], choisir: (x) => ouvrirPage((r) => rendrePartagerSharo(r, { genre: 'album', artiste: x.artiste, album: x.titre }, 'ami:' + p.id)) }))) : null))
+    if (p.enCours) parts.push(el('div', { class: 'carte profil-m__joue' }, icone(p.enCours.genre === 'video' ? 'film' : 'musique'), el('span', {}, el('b', { texte: p.enCours.titre }), el('small', { class: 'discret', texte: p.enCours.artiste || T('profil.genre.' + p.enCours.genre) })), el('span', { class: 'barres-son', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'))))
+  }
+  if (p.coups.length) parts.push(sectionProfil(T('profil.coups'), el('div', { class: 'etagere' }, p.coups.map((x) => oeuvreProfil(x, images[x.img], boutonDemander(p, x))))))
+  if (f.bio || (f.gouts || []).length) parts.push(sectionProfil(T('profil.aPropos'), f.bio ? el('p', { class: 'profil-m__bio', texte: f.bio }) : null, (f.gouts || []).length ? chipsProfil(f.gouts) : null))
+  const k = p.communs
+  if (k && (k.nArtistes || k.nVideos || k.hubs.length)) {
+    const n = (v, un, plusieurs) => (v ? el('div', {}, el('b', { texte: String(v) }), el('span', { texte: T(v > 1 ? plusieurs : un) })) : null)
+    parts.push(sectionProfil(T('profil.communs'), el('div', { class: 'profil-m__nombres' }, n(k.nArtistes, 'profil.artiste', 'profil.artistes'), n(k.nVideos, 'profil.video', 'profil.videos'), n(k.hubs.length, 'profil.hub', 'profil.hubs')),
+      chipsProfil([...k.artistes, ...new Set(k.hubs.map((h) => h.nom))].slice(0, 12))))
+  }
+  if (p.ajouts.length) {
+    parts.push(sectionProfil(T('profil.ajouts'),
+      p.moi ? el('p', { class: 'discret', texte: T('profil.ajoutsMoi') }) : el('p', { class: 'discret', texte: T('profil.surPc') }),
+      el('div', { class: 'groupe-reglages' }, p.ajouts.map((x) => el('div', { class: 'reglage' }, el('span', { class: 'profil-m__vig' }, images[x.img] ? el('img', { src: images[x.img], alt: '' }) : icone(GENRES_PROFIL[x.genre] || 'ressource')), el('span', { class: 'reglage__texte' }, el('b', { texte: x.titre }), el('small', { texte: [x.artiste, x.annee].filter(Boolean).join(' · ') })), boutonDemander(p, x)))),
+      p.moi ? null : el('button', { class: 'bouton bouton--doux bouton--ligne', texte: T('profil.touteBiblio'), onclick: () => ouvrirPage((q) => rendreCatalogueAmi(q, p)) })))
+  }
+  if (p.entre) {
+    const poids = (n, o) => (n ? T(n > 1 ? 'profil.fichiers' : 'profil.fichier', { n }) + ' · ' + octets(o) : T('profil.aucunFichier'))
+    parts.push(sectionProfil(T('profil.entre'), el('div', { class: 'groupe-reglages' }, ligneProfil(T('profil.recus'), poids(p.entre.recus, p.entre.recusOctets)), ligneProfil(T('profil.envoyes'), poids(p.entre.envoyes, p.entre.envoyesOctets)), p.codeSecurite ? ligneProfil(T('profil.code'), p.codeSecurite) : null)))
+  }
+  if (p.moi && sharoEcrit()) parts.push(sectionProfil(T('profil.voient'), interrupteursProfil(f, (cle, v) => { f[cle] = v; return gesteSharo(envoyerProfil({ fiche: f }), null, T('profil.enregistre')) })))
+  if ((f.liens || []).length) parts.push(sectionProfil(T('profil.liens'), el('div', { class: 'groupe-reglages' }, f.liens.map((l) => el('a', { class: 'reglage', href: l.url, target: '_blank', rel: 'noopener noreferrer' }, icone('lien'), el('span', { class: 'reglage__texte' }, el('b', { texte: l.titre || l.url }), el('small', { texte: l.url.replace(/^https:\/\//, '') })))))))
+  if (!p.coups.length && !f.bio && !f.phrase && !(f.gouts || []).length && !(f.liens || []).length) parts.push(el('p', { class: 'discret centre', texte: p.moi ? T('profil.videMoi') : T('profil.videAmi', { pseudo: p.pseudo }) }))
+  remplir(c, el('div', { class: 'profil-m', style: f.couleur ? '--profil:' + f.couleur : '' }, parts))
+}
+const interrupteursProfil = (f, changer) => el('div', { class: 'groupe-reglages' }, ['enCours', 'ajouts', 'communs'].map((cle) => el('div', { class: 'reglage' }, el('span', { class: 'reglage__texte' }, el('b', { texte: T('profil.voit.' + cle) }), el('small', { texte: T('profil.voit.' + cle + 'Aide') })), interrupteur(f[cle], (v) => changer(cle, v), T('profil.voit.' + cle)))))
+const envoyerProfil = (corps) => api('/api/v1/sharo/profil', { methode: 'POST', corps })
+
+// ── Modifier mon profil : rien ne part avant « Enregistrer » (la photo et la bannière, elles, aussitôt) ──
+function modifierProfil(p) {
+  const f = p.fiche || {}
+  // Gardé tant que la page vit : choisir un coup de cœur ouvre une autre page, et l'on y revient.
+  const b = { p: { ...p }, pseudo: p.pseudo || '', images: { ...(p.images || {}) }, fiche: { phrase: '', bio: '', couleur: '', enCours: false, ajouts: true, communs: true, ...f, gouts: [...(f.gouts || [])], coups: (f.coups || []).map((x) => ({ ...x })), liens: (f.liens || []).map((x) => ({ ...x })) } }
+  ouvrirPage((c) => rendreModifierProfil(c, b))
+}
+function rendreModifierProfil(c, b) {
+  SH.page = null
+  const f = b.fiche
+  const racine = el('div', { class: 'profil-m', style: f.couleur ? '--profil:' + f.couleur : '' })
+  const enregistrer = el('button', { class: 'bouton bouton--plein bouton--petit', texte: T('profil.enregistrer') })
+  enregistrer.addEventListener('click', async () => {
+    if (!b.pseudo.trim()) return etat(T('profil.pseudo'), false)
+    const fiche = { ...f, liens: f.liens.filter((l) => l.url.trim()) }
+    if (await gesteSharo(envoyerProfil({ pseudo: b.pseudo.trim(), fiche }), enregistrer, T('profil.enregistre'))) history.back()
+  })
+  const barre = el('div', { class: 'profil-m__barre' }, el('button', { class: 'lien-doux', texte: T('profil.annuler'), onclick: () => history.back() }), el('b', { texte: T('profil.modifierTitre') }), enregistrer)
+  // La tête : toucher la bannière ou la photo les change.
+  const ban = el('div', { class: 'profil-m__ban profil-m__ban--court' })
+  const av = el('div', { class: 'profil-m__qui' })
+  const dessinerTete = () => {
+    const bouton = (genre, ic) => el('button', { class: 'profil-m__pilule' + (genre === 'photo' ? ' profil-m__pilule--nue' : ''), onclick: () => changerImageProfil(b, genre, dessinerTete) }, icone(ic), T('profil.' + (genre === 'photo' ? 'photo' : 'banniere')))
+    remplir(ban, el('div', { class: 'profil-m__haut profil-m__haut--droite' }, bouton('bandeau', 'crayon')))
+    if (b.p.bandeau) imageProfil('', 'bandeau', b.p.bandeau).then((d) => { if (d) ban.prepend(el('img', { src: d, alt: '' })) })
+    remplir(av, avatarProfil({ ...b.p, pseudo: b.pseudo, couleur: f.couleur }, 'avatar--profil'), bouton('photo', 'crayon'))
+  }
+  dessinerTete()
+  // La couleur.
+  const teintes = el('div', { class: 'profil-m__teintes', role: 'group', 'aria-label': T('profil.couleur') })
+  const dessinerTeintes = () => remplir(teintes, [['', 'theme'], ...COULEURS_PROFIL].map(([hex, nom]) => el('button', { class: 'teinte-m', style: 'background:' + (hex || 'var(--accent)'), 'aria-label': hex ? T('profil.teinte.' + nom) : T('profil.couleurTheme'), 'aria-pressed': String(f.couleur === hex), onclick: () => { f.couleur = hex; racine.style.cssText = hex ? '--profil:' + hex : ''; dessinerTeintes(); dessinerTete() } })))
+  dessinerTeintes()
+  // Les champs, avec leur compte.
+  const champ = (nom, max, valeur, changer, long, exemple) => {
+    const compte = el('i', { texte: valeur.length + ' / ' + max })
+    const x = el(long ? 'textarea' : 'input', { class: 'champ', maxlength: String(max), placeholder: exemple || '', rows: long ? '4' : null })
+    x.value = valeur
+    x.addEventListener('input', () => { changer(x.value); compte.textContent = x.value.length + ' / ' + max })
+    return el('label', { class: 'profil-m__champ' }, el('span', {}, nom, compte), x)
+  }
+  // Les goûts.
+  const gouts = el('div', { class: 'puces' })
+  const dessinerGouts = () => remplir(gouts, f.gouts.map((g) => el('button', { class: 'puce', 'aria-label': T('profil.retirerNom', { nom: g }), onclick: () => { f.gouts = f.gouts.filter((x) => x !== g); dessinerGouts() } }, g, icone('fermer'))),
+    f.gouts.length < 12 ? el('button', { class: 'puce', onclick: () => { const g = (prompt(T('profil.goutExemple'), '') || '').trim().slice(0, 30); if (g && !f.gouts.some((x) => x.toLowerCase() === g.toLowerCase())) { f.gouts.push(g); dessinerGouts() } } }, icone('ajouter'), T('profil.ajouter')) : null)
+  dessinerGouts()
+  // Les coups de cœur.
+  const coups = el('div', { class: 'etagere' })
+  const dessinerCoups = () => remplir(coups,
+    f.coups.length < 6 ? el('button', { class: 'oeuvre oeuvre--vide', onclick: () => ouvrirPage((q) => rendreChoisirOeuvre(q, { titre: T('profil.choisirTitre'), rayons: ['album', 'video', 'audio'], pris: f.coups, choisir: async (x) => {
+      const src = x.vignette ? await urlVignette(x.vignette) : null
+      const image = src ? await imageLegere(src, [[220, 0.7], [180, 0.6], [140, 0.5]], 8000).catch(() => null) : null
+      f.coups.push({ id: x.id || '', genre: x.genre, titre: x.titre, artiste: x.artiste || '', annee: x.annee || '', img: null, image: image || undefined })
+      history.back()
+    } })) }, el('span', { class: 'oeuvre__image' }, icone('ajouter')), el('b', { texte: T('profil.choisir') }), el('small', { texte: T('profil.placesLibres', { n: 6 - f.coups.length }) })) : null,
+    f.coups.map((x, k) => oeuvreProfil(x, x.image || b.images[x.img], el('button', { class: 'bouton bouton--doux bouton--petit', 'aria-label': T('profil.retirerNom', { nom: x.titre }), texte: T('profil.retirer'), onclick: () => { f.coups.splice(k, 1); dessinerCoups() } }))))
+  dessinerCoups()
+  // Les liens.
+  const liens = el('div', { class: 'formulaire' })
+  const dessinerLiens = () => remplir(liens, f.liens.map((l, k) => {
+    const saisie = (cle, nom, type, exemple) => { const x = el('input', { class: 'champ', type, maxlength: cle === 'titre' ? '60' : '500', placeholder: exemple, 'aria-label': nom }); x.value = l[cle]; x.addEventListener('input', () => { l[cle] = x.value.trim() }); return x }
+    return el('div', { class: 'profil-m__lien' }, saisie('titre', T('profil.lienNom'), 'text', T('profil.lienNom')), saisie('url', T('profil.lienAdresse'), 'url', 'https://'), el('button', { class: 'tete__bouton', 'aria-label': T('profil.retirer'), onclick: () => { f.liens.splice(k, 1); dessinerLiens() } }, icone('fermer')))
+  }), f.liens.length < 5 ? el('button', { class: 'bouton bouton--doux', onclick: () => { f.liens.push({ titre: '', url: '' }); dessinerLiens() } }, icone('ajouter'), T('profil.lienAjouter')) : null)
+  dessinerLiens()
+  remplir(racine, barre, ban, av,
+    sectionProfil(T('profil.couleur'), teintes),
+    el('div', { class: 'formulaire' },
+      champ(T('profil.pseudo'), 40, b.pseudo, (v) => { b.pseudo = v }),
+      champ(T('profil.phrase'), 80, f.phrase, (v) => { f.phrase = v }, false, T('profil.phraseExemple')),
+      champ(T('profil.aPropos'), 600, f.bio, (v) => { f.bio = v }, true, T('profil.bioExemple'))),
+    sectionProfil(T('profil.gouts'), gouts),
+    sectionProfil(T('profil.coups'), coups),
+    sectionProfil(T('profil.liens'), liens),
+    sectionProfil(T('profil.voient'), interrupteursProfil(f, (cle, v) => { f[cle] = v })))
+  remplir(c, racine)
+}
+
+/** Une image réduite jusqu'à tenir dans `max` caractères (`data:`) : les essais du plus grand au plus petit côté. */
+async function imageLegere(src, essais, max, rapport) {
+  const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = src })
+  let l = img.width, h = img.height
+  // `rapport` (largeur / hauteur) : le milieu de l'image, coupé à ce format.
+  if (rapport) { if (l / h > rapport) l = h * rapport; else h = l / rapport }
+  for (const [cote, q] of essais) {
+    const k = Math.min(1, cote / Math.max(l, h))
+    const cv = document.createElement('canvas')
+    cv.width = Math.max(1, Math.round(l * k))
+    cv.height = Math.max(1, Math.round(h * k))
+    cv.getContext('2d').drawImage(img, (img.width - l) / 2, (img.height - h) / 2, l, h, 0, 0, cv.width, cv.height)
+    const d = cv.toDataURL('image/jpeg', q)
+    if (d.length <= max) return d
+  }
+  return null
+}
+/** Choisir ou retirer la photo ou la bannière : le PC l'enregistre aussitôt. */
+function changerImageProfil(b, genre, fait) {
+  const poser = async (d) => {
+    if (!(await gesteSharo(envoyerProfil({ [genre]: d }), null, T('profil.imageEnvoyee')))) return
+    // Une empreinte à soi, en attendant celle du PC : l'image affichée est celle qu'on vient d'envoyer.
+    const cle = d ? 'neuve' + Date.now() : null
+    if (d) imagesProfil.set(['', genre, cle].join('|'), Promise.resolve(d))
+    b.p[genre] = cle
+    fait()
+  }
+  const prendre = () => {
+    const choix = el('input', { type: 'file', accept: 'image/*', hidden: true })
+    choix.addEventListener('change', async () => {
+      const fichier = choix.files && choix.files[0]
+      choix.remove()
+      if (!fichier) return
+      const url = URL.createObjectURL(fichier)
+      // Le PC reçoit 64 Ko au plus par envoi : une bannière de 1000 points, une photo de 256.
+      const d = await imageLegere(url, genre === 'photo' ? [[256, 0.85], [192, 0.75], [128, 0.7]] : [[1200, 0.75], [1000, 0.65], [800, 0.55], [640, 0.5]], 58000, genre === 'photo' ? 1 : 4).catch(() => null)
+      URL.revokeObjectURL(url)
+      if (!d) return etat(T('profil.imageRefusee'), false)
+      poser(d)
+    })
+    document.body.append(choix)
+    choix.click()
+  }
+  if (!b.p[genre]) return prendre()
+  feuilleSharo((f) => remplir(f, ligneMenu('une', T('profil.choisirImage'), () => { fermerFeuille(); prendre() }), ligneMenu('corbeille', T('profil.retirerImage'), () => { fermerFeuille(); poser(null) }, null, true)))
+}
+
+/** Prendre une œuvre dans ma bibliothèque : `o.rayons` (album, video, audio), `o.pris` (déjà choisies), `o.choisir`. */
+async function rendreChoisirOeuvre(c, o) {
+  SH.page = null
+  let rayon = o.rayons[0]
+  let albums = null
+  let tour = 0
+  const champ = el('input', { class: 'champ champ--recherche', type: 'search', placeholder: T('profil.chercher'), 'aria-label': T('profil.chercher') })
+  const segs = el('div', { class: 'segments segments--defile', role: 'tablist', hidden: o.rayons.length < 2 })
+  const grille = el('div', { class: 'grille-oeuvres' })
+  remplir(c, el('h1', { class: 'titre-page', texte: o.titre }), champ, segs, grille)
+  const plat = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  const charger = async () => {
+    const moi = ++tour
+    remplir(segs, o.rayons.map((r) => el('button', { role: 'tab', 'aria-selected': String(r === rayon), onclick: () => { rayon = r; charger().catch((x) => etat(x.message, false)) }, texte: T('profil.rayon.' + r) })))
+    const q = champ.value.trim()
+    let l
+    if (rayon === 'album') {
+      albums = albums || (await api('/api/v1/albums'))
+      l = albums.filter((a) => !q || plat(a.album + ' ' + a.artiste).includes(plat(q))).slice(0, 60).map((a) => ({ genre: 'album', titre: a.album, artiste: a.artiste, annee: a.annee, vignette: a.vignette, id: a.vignette || '' }))
+    } else {
+      const r = await api('/api/v1/bibliotheque?' + new URLSearchParams({ genre: rayon, taille: '60', ...(q ? { q } : {}) }))
+      l = r.elements.map((x) => ({ genre: rayon, titre: x.titre, artiste: rayon === 'video' ? '' : x.artiste || '', annee: x.annee, vignette: x.vignette ? x.id : null, id: x.id }))
+    }
+    if (moi !== tour) return
+    remplir(grille, l.length ? l.map((x) => {
+      const pris = (o.pris || []).some((y) => y.genre === x.genre && y.titre === x.titre && (y.artiste || '') === (x.artiste || ''))
+      const b = el('button', { class: 'oeuvre-bouton', disabled: pris }, oeuvreProfil(x, x.vignette ? vignette(x.vignette, '') : null, pris ? el('small', { class: 'oeuvre__aussi' }, icone('coche'), T('profil.dejaChoisi')) : null))
+      b.addEventListener('click', () => o.choisir(x))
+      return b
+    }) : el('p', { class: 'discret', texte: T('profil.rienTrouve') }))
+  }
+  let minuterie
+  champ.addEventListener('input', () => { clearTimeout(minuterie); minuterie = setTimeout(() => charger().catch((x) => etat(x.message, false)), 300) })
+  await charger()
+}
+
 // ── Sharo (§ 19.11) ───────────────────────────────────────────────────
 // Le téléphone voit, demande et règle ; le PC fait. Un fichier d'ami va sur le PC, jamais ici ;
 // rien n'est dit « fait » avant la réponse du PC.
@@ -3991,7 +4577,7 @@ function brancherLigneMolette(li) {
 // Le téléphone ne devient pas un membre de plus : c'est Sharo du PC qui parle. Il lit et écrit par le PC
 // (`/api/v1/sharo/appel`), et chaque fonction n'a qu'une place : Amis (les conversations), Hubs (sept rubriques),
 // Activité (le fil et mes prochains événements), Reçus (partages et transferts du PC).
-const SH = { e: null, hubs: null, page: null, vue: null, compte: {}, nonLus: null, salon: {}, luGeneral: {}, agenda: { mode: 'mois', mois: null, jour: null } }
+const SH = { e: null, hubs: null, page: null, vue: null, compte: {}, salon: {}, luGeneral: {}, agenda: { mode: 'mois', mois: null, jour: null } }
 const sharoAppel = (methode, args) => api('/api/v1/sharo/appel', { methode: 'POST', corps: { methode, args: args || {} } })
 const sharoEcrit = () => !!(capacites && capacites.modules.sharoEcrire)
 const lang = () => document.documentElement.lang || undefined
@@ -4044,7 +4630,7 @@ const interrupteur = (actif, changer, nom) => {
 
 // ── Les nouveautés : le chiffre de l'onglet, et un mot quand un message arrive ──
 let sharoCompteLe = 0
-async function majCompteSharo(dire) {
+async function majCompteSharo() {
   const m = capacites && capacites.modules
   if (!m || !m.sharo) return
   if (Date.now() - sharoCompteLe < 4000) return
@@ -4052,8 +4638,7 @@ async function majCompteSharo(dire) {
   try {
     const c = await api('/api/v1/sharo/compte')
     if (!c.actif) return
-    const d = c.discussions || {}
-    SH.compte = { amis: c.amis || 0, hubs: c.hubs || 0, activite: c.activite || 0 }
+    SH.compte = { amis: c.amis || 0, hubs: c.hubs || 0, discussions: (c.amis || 0) + (c.hubs || 0), activite: c.activite || 0 }
     const total = SH.compte.amis + SH.compte.hubs
     const b = [...$('#nav').children].find((x) => x.dataset.vue === 'sharo')
     if (b) {
@@ -4061,12 +4646,8 @@ async function majCompteSharo(dire) {
       if (!total && i) i.remove()
       else if (total) { if (!i) b.append(i = el('i', { class: 'nav__nombre' })); i.textContent = nombre(total) }
     }
-    // Un message arrive alors qu'on n'est pas dans cette conversation : on le dit.
-    if (dire && SH.nonLus !== null && (d.nonLus || 0) > SH.nonLus) {
-      const c = (d.conversations || []).find((x) => x.nonLus && !x.dernier.deMoi)
-      if (c && !(SH.page && SH.page.ami === c.ami)) etat(T('sharo.msg.nouveau', { pseudo: c.pseudo || '?' }), true)
-    }
-    SH.nonLus = d.nonLus || 0
+    // Le même chiffre sur l'icône de l'application, là où le téléphone le permet.
+    if (navigator.setAppBadge) (total ? navigator.setAppBadge(total) : navigator.clearAppBadge()).catch(() => null)
   } catch (x) { /* le PC répondra au prochain signal */ }
 }
 /** Le PC dit que Sharo a changé : on relit ce qui est à l'écran (au plus une fois toutes les 1,5 s). */
@@ -4076,19 +4657,23 @@ function surSharo() {
   clearTimeout(sharoMinuterie)
   sharoMinuterie = setTimeout(() => {
     sharoRelu = Date.now()
-    majCompteSharo(true)
+    majCompteSharo()
+    verifierAlertes()
     if (SH.page && pile.at(-1) === SH.page.de) SH.page.f().catch(() => null)
     else if (!pile.length && vueCourante === 'sharo' && SH.vue) SH.vue().catch(() => null)
   }, Math.max(0, 1500 - (Date.now() - sharoRelu)))
 }
 
-// ── La vue Sharo : Amis, Hubs, Activité, Reçus ──
-let sharoOnglet = 'amis'
-const ICONES_SHARO = { amis: 'sharo', hubs: 'hub', activite: 'activite', recus: 'recu' }
+// ── La vue Sharo : les discussions (amis et hubs ensemble), Activité, Reçus ──
+let sharoOnglet = 'discussions'
+let discFiltre = 'tout'
+const ICONES_SHARO = { discussions: 'bulle', activite: 'activite', recus: 'recu' }
 async function vueSharo() {
   const vue = $('#vue')
   const m = capacites.modules
-  const onglets = [m.sharoLire && 'amis', m.hubs && 'hubs', (m.sharoLire || m.hubs) && 'activite', (m.sharoLire || m.partages) && 'recus'].filter(Boolean)
+  const onglets = [(m.sharoLire || m.hubs) && 'discussions', (m.sharoLire || m.hubs) && 'activite', (m.sharoLire || m.partages) && 'recus'].filter(Boolean)
+  // « Amis » ou « Hubs » demandés d'ailleurs (la molette) : les discussions, filtrées.
+  if (['amis', 'hubs'].includes(sharoOnglet)) { discFiltre = sharoOnglet; sharoOnglet = 'discussions' }
   if (!onglets.includes(sharoOnglet)) sharoOnglet = onglets[0]
   const tete = el('div', {})
   const corps = el('div', {}, squelette(5))
@@ -4097,25 +4682,28 @@ async function vueSharo() {
   dessinerPuces()
   const boutons = []
   if (sharoEcrit()) boutons.push(boutonTete('ajouter', T('sharo.plus.titre'), feuillePlusSharo))
+  const moiBouton = m.sharoLire ? el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': T('profil.titre'), title: T('profil.titre'), onclick: () => ouvrirProfil('') }, icone('personne')) : null
+  if (moiBouton) boutons.push(moiBouton)
   if (sharoOnglet === 'activite' && m.sharoLire) boutons.push(boutonTete('coche', T('sharo.fil.toutVu'), () => gesteSharo(sharoAppel('filVu'), null, false).then(() => vueSharo())))
   actionsVue(...boutons)
   SH.page = null
   const onglet = sharoOnglet
   const charger = async () => {
     sharoCompteLe = 0
-    const [e, h] = await Promise.all([api('/api/v1/sharo'), m.hubs && ['hubs', 'activite'].includes(onglet) ? api('/api/v1/sharo/hubs') : null])
+    const [e, h] = await Promise.all([api('/api/v1/sharo'), m.hubs && ['discussions', 'activite'].includes(onglet) ? api('/api/v1/sharo/hubs') : null])
     if (vueCourante !== 'sharo' || sharoOnglet !== onglet) return
     SH.e = e
     if (h) SH.hubs = h
+    const moi = e.discussions && e.discussions.moi
+    if (moiBouton && moi) moiBouton.replaceChildren(avatarProfil({ ...moi, moi: true }, 'avatar--bouton'))
     if (!e.actif) return remplir(corps, el('p', { class: 'note', texte: T('sharo.inactif') }))
     const sig = JSON.stringify([e.amis, e.discussions, h, e.dossier])
     if (corps.dataset.sig === sig && onglet !== 'activite') return
     corps.dataset.sig = sig
-    if (onglet === 'amis') rendreAmisSharo(corps, e)
-    else if (onglet === 'hubs') rendreHubsSharo(corps, h)
+    if (onglet === 'discussions') rendreDiscussionsSharo(corps, e, h)
     else if (onglet === 'activite') await rendreActiviteSharo(corps, h)
     else rendreRecusSharo(corps, e)
-    majCompteSharo(false).then(dessinerPuces)
+    majCompteSharo().then(dessinerPuces)
   }
   SH.vue = onglet === 'recus' ? null : charger
   try {
@@ -4139,40 +4727,62 @@ function carteDemande(nom, id, titre, detail, repondre) {
   return c
 }
 
-function apercuMessage(dernier) {
-  if (!dernier) return ''
-  const t = dernier.texte || (dernier.piece ? '📎 ' + dernier.piece : '')
-  return (dernier.deMoi ? T('sharo.vous') + ' : ' : '') + t
+/** Où en est mon message : une horloge (il attend), ✓ parti (des amis communs le portent), ✓✓ remis, ✓✓ en couleur : lu. */
+function coches(etat, nom) {
+  if (!['envoi', 'porte', 'remis', 'lu'].includes(etat)) return null
+  return el('span', { class: 'coches coches--' + etat, role: 'img', 'aria-label': nom || T('sharo.msg.etat.' + etat) }, icone(etat === 'envoi' ? 'horloge' : etat === 'porte' ? 'coche' : 'coches'))
 }
+/** Combien de membres ont reçu mon message dans un hub. */
+const remisHub = (m) => m.remis || (m.synchro && m.synchro.membres) || 0
+/** Une discussion dans la liste : l'image, le nom, le dernier message, l'heure, ce qui n'est pas lu. */
+function ligneDiscussion(x) {
+  return el('li', {}, el('button', { class: 'ligne ligne-conv', onclick: x.ouvrir }, x.image,
+    el('span', { class: 'ligne-conv__texte' }, el('b', { texte: x.nom }), el('small', { class: x.nonLus ? 'fort' : null }, x.coches || null, el('span', { texte: x.apercu }))),
+    el('span', { class: 'ligne-conv__droite' }, el('small', { class: x.nonLus ? 'neuf' : null, texte: x.le ? quandCourt(x.le) : '' }), x.nonLus ? el('span', { class: 'pastille', texte: nombre(x.nonLus) }) : null)))
+}
+const vignetteHub = (h) => (h.banniere ? el('img', { class: 'hub-vignette', src: h.banniere, alt: '' }) : el('span', { class: 'hub-vignette', style: 'background:' + teinte(h.id) }, icone('hub')))
 
-function rendreAmisSharo(c, e) {
+/** Les discussions : amis et hubs dans une seule liste, la plus récente d'abord. */
+function rendreDiscussionsSharo(c, e, r) {
+  const m = capacites.modules
   const d = e.discussions || {}
   const conv = new Map((d.conversations || []).map((x) => [x.ami, x]))
-  const leDe = (id) => ((conv.get(id) || {}).dernier || {}).le || 0
-  const amis = [...e.amis].sort((a, b) => leDe(b.id) - leDe(a.id) || a.pseudo.localeCompare(b.pseudo))
+  const amis = (m.sharoLire ? e.amis : []).map((a) => {
+    const x = conv.get(a.id)
+    const dernier = x && x.dernier
+    return { genre: 'amis', nom: a.pseudo, le: dernier ? dernier.le : 0, nonLus: (x && x.nonLus) || 0, ouvrir: () => ouvrirConversation(a),
+      image: el('span', { class: 'avatar-presence' }, avatarProfil(a), el('i', { class: 'presence-point', 'data-en-ligne': String(!!a.enLigne) })),
+      coches: dernier && dernier.deMoi ? coches(dernier.etat) : null,
+      apercu: dernier ? dernier.texte || (dernier.piece ? '📎 ' + dernier.piece : '') : a.phrase || T(a.enLigne ? 'sharo.enLigne' : 'sharo.horsLigne') }
+  })
+  const hubs = (r && r.actif ? r.hubs : []).map((h) => ({ genre: 'hubs', nom: h.nom, le: h.dernier ? h.dernier.le : 0, nonLus: (h.nonLus || 0) + (h.nonLusSalons || 0), ouvrir: () => ouvrirDiscussion(h.id), image: vignetteHub(h),
+    apercu: h.dernier && h.dernier.texte ? (h.dernier.pseudo || '?') + ' : ' + h.dernier.texte : [h.sousTitre || h.description, T('sharo.hub.membres', { n: h.membres })].filter(Boolean).join(' · ') }))
+  const tout = [...amis, ...hubs].sort((a, b) => b.le - a.le || a.nom.localeCompare(b.nom))
   const cartes = [
     ...(d.demandes || []).map((p) => carteDemande(p.pseudo, p.id, T('sharo.demande.ami', { pseudo: p.pseudo }), T('sharo.demande.code', { code: p.codeSecurite || '—' }), (oui) => sharoAppel('confirmerAmi', { id: p.id, accepter: oui }))),
     ...(d.presentations || []).map((p) => carteDemande(p.pseudo, p.id, T('sharo.demande.presente', { pseudo: p.pseudo, par: p.parPseudo || '?' }), p.mot || null, (oui) => sharoAppel('repondrePresentation', { id: p.id, accepter: oui }))),
+    ...((r && r.invitations) || []).map((i) => carteDemande(i.nom, i.id, T('sharo.hub.invitation', { nom: i.nom }), T('sharo.hub.invitationPar', { pseudo: i.parPseudo || '?' }), (oui) => sharoAppel('repondreInvitationGroupe', { groupe: i.id, accepter: oui }))),
   ]
-  const ligneAmiConv = (a) => {
-    const x = conv.get(a.id)
-    const dernier = x && x.dernier
-    return el('li', {}, el('button', { class: 'ligne ligne-conv', onclick: () => ouvrirConversation(a) },
-      el('span', { class: 'avatar-presence' }, avatar(a.pseudo, a.id), el('i', { class: 'presence-point', 'data-en-ligne': String(!!a.enLigne) })),
-      el('span', { class: 'ligne-conv__texte' }, el('b', { texte: a.pseudo }), el('small', { class: x && x.nonLus ? 'fort' : null, texte: dernier ? apercuMessage(dernier) : T(a.enLigne ? 'sharo.enLigne' : 'sharo.horsLigne') })),
-      el('span', { class: 'ligne-conv__droite' }, el('small', { texte: dernier ? quandCourt(dernier.le) : '' }), x && x.nonLus ? el('span', { class: 'pastille', texte: nombre(x.nonLus) }) : null)))
+  const envoyees = m.sharoLire ? (d.envoyees || []).map((p) => el('li', { class: 'ligne ligne-conv ligne-conv--attente' }, avatar(p.pseudo, p.id),
+    el('span', { class: 'ligne-conv__texte' }, el('b', { texte: p.pseudo }), el('small', { texte: T('sharo.demande.envoyee') })))) : []
+  const champ = tout.length > 6 ? el('input', { class: 'champ champ--recherche', type: 'search', placeholder: T('sharo.disc.chercher'), 'aria-label': T('sharo.disc.chercher') }) : null
+  const filtres = el('div', {})
+  const liste = el('ul', { class: 'liste' })
+  const choix = { tout: () => true, nonLus: (x) => x.nonLus, amis: (x) => x.genre === 'amis', hubs: (x) => x.genre === 'hubs' }
+  const dessiner = () => {
+    filtres.replaceChildren(...(amis.length && hubs.length ? [el('div', { class: 'puces puces--filtre' }, Object.keys(choix).map((f) => el('button', { class: 'puce', 'aria-selected': String(f === discFiltre), onclick: () => { discFiltre = f; dessiner() } }, el('span', { texte: T('sharo.disc.' + f) }))))] : []))
+    const q = sansAccents(champ ? champ.value.trim() : '')
+    const vus = tout.filter((x) => (!filtres.children.length || choix[discFiltre](x)) && (!q || sansAccents(x.nom).includes(q)))
+    const attente = !q && ['tout', 'amis'].includes(discFiltre) ? envoyees : []
+    liste.replaceChildren(...(vus.length || attente.length ? [...vus.map(ligneDiscussion), ...attente] : [el('li', { class: 'discret', texte: T(tout.length ? 'sharo.rien' : 'sharo.aucunAmi') })]))
   }
-  const envoyees = (d.envoyees || []).map((p) => el('li', { class: 'ligne ligne-conv ligne-conv--attente' }, avatar(p.pseudo, p.id),
-    el('span', { class: 'ligne-conv__texte' }, el('b', { texte: p.pseudo }), el('small', { texte: T('sharo.demande.envoyee') }))))
-  remplir(c,
-    e.dossier ? null : el('p', { class: 'note', texte: T('sharo.sansDossier') }),
-    ...cartes,
-    amis.length || envoyees.length
-      ? el('ul', { class: 'liste' }, amis.map(ligneAmiConv), envoyees)
-      : el('p', { class: 'discret', texte: T('sharo.aucunAmi') }))
+  if (champ) champ.addEventListener('input', dessiner)
+  dessiner()
+  remplir(c, e.dossier || !m.sharoLire ? null : el('p', { class: 'note', texte: T('sharo.sansDossier') }), ...cartes, champ, filtres, liste)
 }
 
 // ── Une conversation avec un ami ──
+const boutonRetour = () => el('button', { class: 'tete__bouton tete__bouton--nu chat-retour', 'aria-label': T('fiche.retour'), onclick: () => history.back() }, icone('gauche'))
 const ouvrirConversation = (a) => ouvrirPage((p) => rendreConversation(p, a))
 const CACHE_SHARO = 'entube-sharo-copie'
 const garderCopie = (cle, v) => { const g = lireLocal(CACHE_SHARO, {}); g[cle] = { le: Date.now(), v }; const cles = Object.keys(g); if (cles.length > 30) delete g[cles.sort((a, b) => g[a].le - g[b].le)[0]]; ecrireLocal(CACHE_SHARO, g) }
@@ -4181,17 +4791,19 @@ const copieGardee = (cle) => (lireLocal(CACHE_SHARO, {})[cle] || null)
 async function rendreConversation(c, a) {
   const moi = pile.at(-1)
   const ami = (SH.e && SH.e.amis.find((x) => x.id === a.id)) || a
-  const tete = el('div', { class: 'chat-tete' }, el('span', { class: 'avatar-presence' }, avatar(ami.pseudo, ami.id), el('i', { class: 'presence-point', 'data-en-ligne': String(!!ami.enLigne) })),
-    el('div', { class: 'chat-tete__nom' }, el('h1', { texte: ami.pseudo }), el('small', { class: ami.enLigne ? 'en-ligne' : null, texte: T(ami.enLigne ? 'sharo.enLigne' : 'sharo.horsLigne') })),
+  // Toucher la photo ou le nom ouvre le profil.
+  const tete = el('div', { class: 'chat-haut' }, el('div', { class: 'chat-tete' }, boutonRetour(), el('button', { class: 'chat-tete__qui', onclick: () => ouvrirProfil(ami.id), title: T('sharo.fiche') }, el('span', { class: 'avatar-presence' }, avatarProfil(ami), el('i', { class: 'presence-point', 'data-en-ligne': String(!!ami.enLigne) })),
+    el('div', { class: 'chat-tete__nom' }, el('h1', { texte: ami.pseudo }), el('small', { class: ami.enLigne ? 'en-ligne' : null, texte: ami.enCours ? T(ami.enCours.genre === 'video' ? 'profil.regarde' : 'profil.ecoute', { titre: ami.enCours.titre }) : T(ami.enLigne ? 'sharo.enLigne' : 'sharo.horsLigne') }))),
     el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': T('sharo.vitrine'), title: T('sharo.vitrine'), onclick: () => ouvrirPage((p) => rendreCatalogueAmi(p, ami)) }, icone('vitrine')),
-    el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': T('sharo.fiche'), title: T('sharo.fiche'), onclick: () => feuilleAmi(ami) }, icone('info')))
+    el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': T('sharo.hub.plus'), title: T('sharo.hub.plus'), onclick: () => feuilleAmi(ami) }, icone('plus'))))
   const fil = el('div', { class: 'chat-fil', role: 'log', 'aria-live': 'polite' })
   const note = el('p', { class: 'note', hidden: true })
   const bas = sharoEcrit()
     ? composeur(T('sharo.msg.ecrire'), async (texte, piece) => {
       await sharoAppel('envoyerMessage', { ami: ami.id, texte, piece })
+      fil.dataset.vu = ''
       await charger()
-    }, true)
+    }, 'lien')
     : el('p', { class: 'discret chat-lecture', texte: T('sharo.msg.sansDroit') })
   remplir(c, tete, note, fil, bas)
   let lus = false
@@ -4215,54 +4827,105 @@ async function rendreConversation(c, a) {
   await charger()
 }
 
-/** Les bulles d'une conversation ou d'un salon, jour par jour ; le fil descend en bas. */
+/**
+ * Les bulles d'une conversation ou d'un salon, jour par jour ; le fil descend en bas. `o.cartes` : les événements et
+ * les sondages du hub (`{ le, sig, faire }`), à leur place dans le fil.
+ */
 function dessinerMessages(fil, messages, o) {
-  const sig = JSON.stringify(messages.map((m) => [m.id, m.etat, m.lu, m.texte, m.modifications, m.epingle, m.supprimePar, m.remis, (m.reactions || []).map((r) => r.emoji + (r.membres || []).length)]))
+  const cartes = o.cartes || []
+  const sig = JSON.stringify([messages.map((m) => [m.id, m.etat, m.lu, m.texte, m.modifications, m.epingle, m.supprimePar, m.deMoi && remisHub(m), (m.reactions || []).map((r) => r.emoji + (r.membres || []).length)]), cartes.map((x) => x.sig)])
   if (fil.dataset.sig === sig) return
   fil.dataset.sig = sig
   const f = $('#fiche')
   const bas = !fil.dataset.vu || f.scrollHeight - f.scrollTop - f.clientHeight < 120
   const enfants = []
   let jour = ''
+  const ceJour = (le) => {
+    const j = new Date(le * 1000).toDateString()
+    if (j !== jour) { jour = j; enfants.push(el('div', { class: 'chat-jour' }, el('span', { texte: dateLongue(le) }))) }
+  }
+  // Les cartes plus anciennes que le premier message montré ne remontent pas d'un coup en haut du fil.
+  const reste = cartes.filter((x) => messages.length < 120 || x.le >= messages[0].le).sort((a, b) => a.le - b.le)
+  const poser = (avant) => { while (reste.length && reste[0].le < avant) { const x = reste.shift(); ceJour(x.le); enfants.push(x.faire()) } }
   messages.forEach((m, k) => {
-    const j = new Date(m.le * 1000).toDateString()
-    if (j !== jour) { jour = j; enfants.push(el('div', { class: 'chat-jour', texte: dateLongue(m.le) })) }
-    const suite = k > 0 && messages[k - 1].auteur === m.auteur && messages[k - 1].deMoi === m.deMoi && m.le - messages[k - 1].le < 300
+    const avant = messages[k - 1]
+    const suite = avant && !(reste.length && reste[0].le < m.le) && avant.auteur === m.auteur && avant.deMoi === m.deMoi && m.le - avant.le < 300 && new Date(m.le * 1000).toDateString() === jour
+    poser(m.le)
+    ceJour(m.le)
     enfants.push(bulle(m, o, suite))
   })
-  // Sous mon dernier message : où il en est (envoyé, remis, lu).
+  poser(Infinity)
+  // Un message qui ne passera pas (EnTube trop ancien, refusé) le dit en toutes lettres ; sinon, les coches suffisent.
   const dernier = [...messages].reverse().find((m) => m.deMoi)
-  if (dernier && o.ami && dernier.etat) enfants.push(el('div', { class: 'chat-etat', texte: T('sharo.msg.etat.' + dernier.etat) }))
-  if (dernier && o.hub && dernier.remis !== undefined) enfants.push(el('div', { class: 'chat-etat', texte: T('sharo.msg.remisA', { n: dernier.remis }) }))
-  if (!messages.length) enfants.push(el('p', { class: 'discret chat-vide', texte: o.cherche ? T('sharo.rien') : T('sharo.msg.vide') }))
+  if (dernier && o.ami && ['version', 'ferme', 'echec'].includes(dernier.etat)) enfants.push(el('div', { class: 'chat-etat', texte: T('sharo.msg.etat.' + dernier.etat) }))
+  if (!enfants.length) enfants.push(el('p', { class: 'chat-vide', texte: o.cherche ? T('sharo.rien') : T('sharo.msg.vide') }))
   fil.replaceChildren(...enfants)
-  // Le fil est en bas de la page : on y descend, sauf si l'on remontait lire.
+  // Le fil est en bas de la page : on y descend, sauf si l'on remontait lire (un rond « ⌄ » y ramène alors).
+  if (!fil.dataset.suivi) { fil.dataset.suivi = '1'; suivreBas(fil) }
   requestAnimationFrame(() => { if (bas) f.scrollTop = f.scrollHeight; fil.dataset.vu = '1' })
+}
+/** Le rond « ⌄ », quand on a remonté le fil : d'un toucher, le dernier message. */
+function suivreBas(fil) {
+  const f = $('#fiche')
+  const b = el('button', { class: 'chat-bas', hidden: true, 'aria-label': T('sharo.msg.dernier'), onclick: () => f.scrollTo({ top: f.scrollHeight, behavior: 'smooth' }) }, icone('bas2'))
+  fil.after(b)
+  const voir = () => {
+    if (!b.isConnected) return f.removeEventListener('scroll', voir)
+    b.hidden = f.scrollHeight - f.scrollTop - f.clientHeight < 400
+  }
+  f.addEventListener('scroll', voir, { passive: true })
+}
+/** Glisser une bulle vers la droite : y répondre. */
+function glisserRepondre(b, faire) {
+  let x0 = 0
+  let y0 = 0
+  let dx = 0
+  let sens = null
+  b.addEventListener('touchstart', (ev) => { x0 = ev.touches[0].clientX; y0 = ev.touches[0].clientY; dx = 0; sens = null }, { passive: true })
+  b.addEventListener('touchmove', (ev) => {
+    dx = ev.touches[0].clientX - x0
+    const dy = Math.abs(ev.touches[0].clientY - y0)
+    if (!sens && (dy > 10 || Math.abs(dx) > 10)) sens = dx > dy ? 'glisse' : 'defile'
+    if (sens === 'glisse') b.style.transform = 'translateX(' + Math.max(0, Math.min(64, dx)) + 'px)'
+  }, { passive: true })
+  b.addEventListener('touchend', () => { b.style.transform = ''; if (sens === 'glisse' && dx > 52) { if (navigator.vibrate) navigator.vibrate(10); faire() } sens = null })
+  b.addEventListener('touchcancel', () => { b.style.transform = ''; sens = null })
 }
 
 /** Une bulle : qui (dans un hub), la réponse citée, le texte (mentions en couleur), la pièce, les réactions. */
 function bulle(m, o, suite) {
   const supprime = !!m.supprimePar
-  const b = el('div', { class: 'bulle' + (m.deMoi ? ' bulle--moi' : '') + (suite ? ' bulle--suite' : '') + (m.mentionMoi ? ' bulle--mention' : '') })
+  const b = el('div', { 'data-message': m.id, class: 'bulle' + (m.deMoi ? ' bulle--moi' : '') + (suite ? ' bulle--suite' : '') + (m.mentionMoi ? ' bulle--mention' : '') })
   if (o.hub && !m.deMoi && !suite) b.append(el('b', { class: 'bulle__qui', style: 'color:' + teinte(m.auteur).split(',')[1], texte: m.pseudo || '?' }))
   if (m.reponse && o.messages) {
     const cite = o.messages.find((x) => x.id === m.reponse)
-    if (cite) b.append(el('span', { class: 'bulle__cite', texte: (cite.pseudo || '') + ' : ' + (cite.texte || '').slice(0, 120) }))
+    if (cite) b.append(el('button', { class: 'bulle__cite', onclick: () => viserMessage(cite.id) }, el('b', { texte: cite.pseudo || '' }), el('span', { texte: (cite.texte || '').slice(0, 120) })))
   }
   if (supprime) b.append(el('i', { class: 'discret', texte: T('sharo.msg.supprime') }))
   else if (m.texte) b.append(el('span', { class: 'bulle__texte' }, ...avecMentions(m.texte, o.hub && o.hub.membres)))
   if (!supprime && m.piece) b.append(pieceVue(m, o))
-  if (m.modifications) b.append(el('small', { class: 'bulle__modifie', texte: T('sharo.msg.modifie') }))
-  if (m.epingle) b.append(el('small', { class: 'bulle__modifie', texte: '📌 ' + T('sharo.msg.epingle') }))
+  // L'heure et les coches, au bout du texte.
+  b.append(el('span', { class: 'bulle__pied' }, m.epingle ? icone('epingle') : null, m.modifications ? el('i', { texte: T('sharo.msg.modifie') }) : null, el('span', { texte: heureCourte(m.le) }),
+    m.deMoi ? (o.hub ? coches(remisHub(m) ? 'remis' : 'porte', T('sharo.msg.remisA', { n: remisHub(m) })) : coches(m.etat)) : null))
   if ((m.reactions || []).length) {
     b.append(el('span', { class: 'bulle__reactions' }, m.reactions.map((r) => {
       const mienne = (r.membres || []).includes(o.moi)
       return el('button', { class: 'reaction' + (mienne ? ' reaction--mienne' : ''), disabled: !o.hub || !sharoEcrit(), onclick: () => gesteSharo(sharoAppel('gesteMessageHub', { groupe: o.hub.id, salon: o.salon, message: m.id, action: 'reagir', emoji: r.emoji, actif: !mienne }), null, false).then(() => o.relire && o.relire()) }, r.emoji + ' ' + (r.membres || []).length)
     })))
   }
-  b.append(el('small', { class: 'bulle__heure', texte: heureCourte(m.le) }))
-  if (!supprime) appuiLong(b, () => feuilleMessage(m, o))
+  if (!supprime) {
+    appuiLong(b, () => feuilleMessage(m, o))
+    if (o.hub && o.repondre && sharoEcrit() && m.signe !== false && (o.vue || {}).peutEcrire) glisserRepondre(b, () => o.repondre(m))
+  }
   return b
+}
+/** Aller au message cité, le temps de le voir. */
+function viserMessage(id) {
+  const x = [...document.querySelectorAll('#fiche .bulle')].find((b) => b.dataset.message === id)
+  if (!x) return
+  x.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  x.classList.add('bulle--vise')
+  setTimeout(() => x.classList.remove('bulle--vise'), 1400)
 }
 const echapper = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** Les @pseudo du texte en couleur : d'abord les pseudos connus du hub (les plus longs d'abord), sinon un mot. */
@@ -4317,7 +4980,7 @@ function feuilleMessage(m, o) {
       if (!m.deMoi && v.peutSignaler) lignes.push(ligneMenu('drapeau', T('sharo.msg.signaler'), () => feuilleSharo((g) => remplir(g, el('h3', { class: 'feuille__titre', texte: T('sharo.msg.signalerPourquoi') }),
         el('div', { class: 'liste-choix' }, (v.motifs || []).map((x) => choixFeuille(T('sharo.motif.' + x), null, false, () => fermerPuis(sharoAppel('signalerMessageHub', { groupe: h.id, salon: o.salon, message: m.id, motif: x })).then(() => etat(T('sharo.msg.signale'), true)))))))))
     }
-    remplir(f, el('div', { class: 'feuille-apercu' }, el('b', { texte: m.deMoi ? T('sharo.vous') : m.pseudo || (o.ami && o.ami.pseudo) || '' }), el('span', { texte: (m.texte || '').slice(0, 160) })),
+    remplir(f, el('div', { class: 'feuille-apercu' }, el('b', { texte: m.deMoi ? T('sharo.vous') : m.pseudo || (o.ami && o.ami.pseudo) || '' }), el('span', { texte: (m.texte || '').slice(0, 160) }), h && m.deMoi ? el('small', { class: 'discret', texte: T('sharo.msg.remisA', { n: remisHub(m) }) }) : null),
       lignes.length ? lignes : el('p', { class: 'discret', texte: T('sharo.msg.rienAFaire') }))
   })
 }
@@ -4355,15 +5018,21 @@ function composeur(nom, envoyer, joindre, surReponse) {
     }
     etatBouton()
   })
-  const plus = joindre ? el('button', { class: 'chat-joindre', 'aria-label': T('sharo.msg.joindreLien'), title: T('sharo.msg.joindreLien') }, icone('lien')) : null
+  // « + » : ce qu'on peut joindre (`joindre` : des choix en plus du lien) ; le lien seul, sans détour.
+  const nomPlus = T(joindre === 'lien' ? 'sharo.msg.joindreLien' : 'sharo.msg.joindre')
+  const plus = joindre ? el('button', { class: 'chat-joindre', 'aria-label': nomPlus, title: nomPlus }, icone(joindre === 'lien' ? 'lien' : 'ajouter')) : null
   if (plus) plus.addEventListener('click', () => {
+    if (joindre === 'lien') return joindreLien()
+    feuilleSharo((f) => remplir(f, el('div', { class: 'menu-grille menu-grille--joindre' }, [...joindre().filter(Boolean), ['lien', '#0369a1', T('sharo.msg.lien'), joindreLien]].map(([ic, couleur, nomChoix, faire]) => el('button', { onclick: () => { fermerFeuille(); setTimeout(faire, 50) } }, el('span', { class: 'menu-grille__ic', style: 'background:' + couleur + ';color:#fff' }, icone(ic)), nomChoix)))))
+  })
+  function joindreLien() {
     const u = (prompt(T('sharo.msg.lienQuestion'), 'https://') || '').trim()
     if (!u || u === 'https://') return
     if (!/^https?:\/\/\S+$/.test(u) || u.length > 500) return etat(T('sharo.msg.lienInvalide'), false)
     piece = { genre: 'lien', url: u, titre: '' }
     montrerApercu()
     etatBouton()
-  })
+  }
   const c = el('div', { class: 'chat-ecrire' }, apercu, el('div', { class: 'chat-ecrire__ligne' }, plus, zone, bouton))
   c.repondre = (m) => { reponse = m; montrerApercu(); zone.focus() }
   if (surReponse) surReponse(c.repondre)
@@ -4376,7 +5045,7 @@ function feuilleAmi(a) {
     const ecrit = sharoEcrit()
     const autres = ((SH.e && SH.e.amis) || []).filter((x) => x.id !== a.id)
     remplir(f,
-      el('div', { class: 'fiche-ami' }, avatar(a.pseudo, a.id, 'avatar--grand'), el('b', { texte: a.pseudo }), el('small', { class: 'discret', texte: T(a.enLigne ? 'sharo.enLigne' : 'sharo.horsLigne') })),
+      el('div', { class: 'fiche-ami' }, avatarProfil({ couleur: a.fiche && a.fiche.couleur, ...a, moi: false }, 'avatar--grand'), el('b', { texte: a.pseudo }), el('small', { class: 'discret', texte: T(a.enLigne ? 'sharo.enLigne' : 'sharo.horsLigne') })),
       el('div', { class: 'menu-grille' },
         el('button', { onclick: () => { fermerFeuille(); ouvrirPage((p) => rendreCatalogueAmi(p, a)) } }, el('span', { class: 'menu-grille__ic' }, icone('vitrine')), T('sharo.vitrine')),
         ecrit && autres.length ? el('button', { onclick: () => choisirAmi(autres, T('sharo.presenterA', { pseudo: a.pseudo }), (b) => { const mot = prompt(T('sharo.presenterMot', { a: b.pseudo, ami: a.pseudo }), '') ; if (mot === null) return; gesteSharo(sharoAppel('presenter', { a: b.id, ami: a.id, mot }), null, T('sharo.presente', { ami: a.pseudo, a: b.pseudo })) }) }, el('span', { class: 'menu-grille__ic' }, icone('presenter')), T('sharo.presenter')) : null),
@@ -4516,6 +5185,9 @@ function seancesEntre(e, de, a) {
   return out
 }
 const REPONSES = ['oui', 'peutetre', 'non']
+/** Une date en pavé, un titre, un détail. */
+const carteDate = (quand, titre, detail, ouvrir) => el('button', { class: 'carte carte-seance', onclick: ouvrir }, el('span', { class: 'date-pave' }, el('small', { texte: new Date(quand * 1000).toLocaleDateString(lang(), { weekday: 'short' }) }), el('b', { texte: String(new Date(quand * 1000).getDate()) })),
+  el('span', { class: 'carte-seance__texte' }, el('b', { texte: titre || '—' }), el('small', { texte: detail })))
 /** Une séance en carte : la date en pavé, le titre, l'heure, le hub ou le lieu, ma réponse. */
 function carteSeance(h, e, s, avecHub) {
   const d = new Date(s.quand * 1000)
@@ -4525,32 +5197,62 @@ function carteSeance(h, e, s, avecHub) {
     e.maReponse ? el('span', { class: 'etiquette etiquette--' + e.maReponse, texte: T('sharo.ev.rep.' + e.maReponse) }) : null)
 }
 
-// ── Les hubs : la liste, et un hub en sept rubriques ──
-function rendreHubsSharo(c, r) {
-  if (!r || !r.actif) return remplir(c, el('p', { class: 'note', texte: T('sharo.inactif') }))
-  const invitations = (r.invitations || []).map((i) => carteDemande(i.nom, i.id, T('sharo.hub.invitation', { nom: i.nom }), T('sharo.hub.invitationPar', { pseudo: i.parPseudo || '?' }), (oui) => sharoAppel('repondreInvitationGroupe', { groupe: i.id, accepter: oui })))
-  const champ = r.hubs.length > 6 ? el('input', { class: 'champ champ--recherche', type: 'search', placeholder: T('sharo.hub.chercher'), 'aria-label': T('sharo.hub.chercher') }) : null
-  const liste = el('ul', { class: 'liste' })
-  const ligneH = (h) => {
-    const n = (h.nonLus || 0) + (h.nonLusSalons || 0)
-    const detail = h.dernier && h.dernier.texte ? (h.dernier.pseudo || '?') + ' : ' + h.dernier.texte : [h.sousTitre || h.description, T('sharo.hub.membres', { n: h.membres })].filter(Boolean).join(' · ')
-    return el('li', {}, el('button', { class: 'ligne ligne-conv', onclick: () => ouvrirHub(h.id) },
-      h.banniere ? el('img', { class: 'hub-vignette', src: h.banniere, alt: '' }) : el('span', { class: 'hub-vignette', style: 'background:' + teinte(h.id) }, icone('hub')),
-      el('span', { class: 'ligne-conv__texte' }, el('b', { texte: h.nom }), el('small', { class: n ? 'fort' : null, texte: detail })),
-      el('span', { class: 'ligne-conv__droite' }, el('small', { texte: h.dernier ? quandCourt(h.dernier.le) : '' }), n ? el('span', { class: 'pastille', texte: nombre(n) }) : null)))
-  }
-  const dessiner = () => {
-    const q = sansAccents(champ?.value.trim() || '')
-    const vus = r.hubs.filter((h) => !q || sansAccents([h.nom, h.sousTitre, h.description].join(' ')).includes(q))
-    liste.replaceChildren(...(vus.length ? vus.map(ligneH) : [el('li', { class: 'discret', texte: T('sharo.rien') })]))
-  }
-  champ?.addEventListener('input', dessiner)
-  dessiner()
-  remplir(c, ...invitations, r.hubs.length ? [champ, liste] : el('p', { class: 'discret', texte: T('sharo.hub.aucun') }))
-}
-
+// ── Un hub : sa discussion, et ses rubriques ──
 const sansAccents = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-const ouvrirHub = (id, onglet) => { if (onglet) hubOnglet = onglet; ouvrirPage((p) => rendreHub(p, id)) }
+/** D'une page du hub à l'autre : si celle d'avant est déjà la bonne, on y revient au lieu de l'empiler. */
+function ouvrirPageHub(cle, rendu) {
+  const avant = pile.at(-2)
+  if (avant && avant.cle === cle) return history.back()
+  rendu.cle = cle
+  ouvrirPage(rendu)
+}
+const ouvrirHub = (id) => ouvrirPageHub('hub:' + id, (p) => rendreHub(p, id))
+/** La discussion d'un hub, en pleine page ; toucher son nom ouvre le hub. */
+const ouvrirDiscussion = (id) => ouvrirPageHub('disc:' + id, (p) => rendrePageDiscussion(p, id))
+async function rendrePageDiscussion(c, id) {
+  const moi = pile.at(-1)
+  SH.page = { de: moi, hub: id, f: async () => null }
+  remplir(c, squelette(5))
+  const h = await api('/api/v1/sharo/hub?id=' + encodeURIComponent(id))
+  const bandes = el('div', { class: 'une-bandes' })
+  const salons = el('div', {})
+  const versHub = (onglet) => { hubOnglet = onglet; ouvrirHub(id) }
+  const tete = el('div', { class: 'chat-haut' }, el('div', { class: 'chat-tete' }, boutonRetour(),
+    el('button', { class: 'chat-tete__qui', title: T('sharo.hub.ouvrir'), onclick: () => versHub('une') }, vignetteHub(h), el('div', { class: 'chat-tete__nom' }, el('h1', { texte: h.nom }), el('small', { texte: h.membres.slice(0, 8).map((m) => (m.moi ? T('sharo.vous') : m.pseudo)).join(', ') }))),
+    el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': T('sharo.hub.onglet.agenda'), title: T('sharo.hub.onglet.agenda'), onclick: () => versHub('agenda') }, icone('agenda')),
+    el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': T('sharo.hub.ouvrir'), title: T('sharo.hub.ouvrir'), onclick: () => versHub('une') }, icone('une'))), salons, bandes)
+  const corps = el('div', {})
+  remplir(c, tete, corps)
+  const relire = await rendreDiscussionHub(corps, h, salons, bandes)
+  if (pile.at(-1) === moi) SH.page = { de: moi, hub: id, f: relire }
+}
+/** Le haut de la discussion : le prochain rendez-vous et les sondages où je n'ai pas voté, d'un toucher. */
+function bandesUne(h, evenements, sondages) {
+  const maintenant = Date.now() / 1000
+  const e = evenements.map((x) => ({ x, s: seancesEntre(x, maintenant - 3 * 3600, maintenant + 60 * 86400).filter((y) => !y.annule)[0] })).filter((y) => y.s).sort((a, b) => a.s.quand - b.s.quand)[0]
+  return [
+    e ? el('button', { class: 'une-bande', onclick: () => ouvrirPage((p) => rendreEvenement(p, h, e.x, e.s)) }, icone('agenda'), el('span', { texte: [jourCourt(e.s.quand), e.x.journee ? null : heureCourte(e.s.quand), e.s.titre].filter(Boolean).join(' · ') })) : null,
+    ...sondages.filter((s) => !s.clos && !(s.monVote || []).length).slice(0, 3).map((s) => el('button', { class: 'une-bande', onclick: () => feuilleSharo((f) => remplir(f, carteSondage(h, s, () => fermerFeuille()))) }, icone('sondage'), el('span', { texte: s.question }))),
+  ].filter(Boolean)
+}
+/** Les événements et les sondages, à leur place dans le fil de la discussion. */
+function cartesDuFil(h, evenements, sondages, relire) {
+  const maintenant = Date.now() / 1000
+  const poser = (auteur, ic, titre, ...dedans) => {
+    const m = h.membres.find((x) => x.id === auteur) || {}
+    return el('div', { class: 'fil-carte' + (m.moi ? ' fil-carte--moi' : '') }, el('div', { class: 'fil-carte__tete' }, icone(ic), el('b', { texte: titre }), el('small', { texte: m.moi ? T('sharo.vous') : m.pseudo || '?' })), ...dedans)
+  }
+  return [
+    ...evenements.map((e) => ({ le: e.cree, sig: [e.id, e.modifie, e.maReponse, (e.oui || []).length, (e.peutetre || []).length, e.statut], faire: () => {
+      const s = seancesEntre(e, maintenant - 6 * 3600, maintenant + 366 * 86400)[0] || { quand: e.debut, origine: e.debut, fin: e.fin, titre: e.titre, lieu: e.lieu, annule: e.statut === 'annule' }
+      const ouvert = sharoEcrit() && !s.annule && s.quand > maintenant - 6 * 3600 && !(e.limite && e.limite < maintenant)
+      return poser(e.organisateur, 'agenda', T('sharo.ev.un'), carteSeance(h, ouvert ? { ...e, maReponse: null } : e, s),
+        el('small', { class: 'discret', texte: T('sharo.ev.compte', { oui: (e.oui || []).length, peut: (e.peutetre || []).length }) }),
+        ouvert ? choixReponse(e.maReponse, (x) => sharoAppel('repondreEvenementHub', { groupe: h.id, evenement: e.id, reponse: x }).then((v) => { relire(); return v })) : null)
+    } })),
+    ...sondages.map((s) => ({ le: s.cree, sig: [s.id, s.clos, s.monVote, s.compte, s.votants], faire: () => poser(s.auteur, 'sondage', T('sharo.sond.titre'), carteSondage(h, s, relire)) })),
+  ]
+}
 let hubOnglet = 'une'
 const ONGLETS_HUB = [['une', 'une'], ['discussion', 'bulle'], ['agenda', 'agenda'], ['bibliotheque', 'biblio'], ['sondages', 'sondage'], ['ressources', 'ressource'], ['membres', 'sharo']]
 async function rendreHub(c, id) {
@@ -4570,13 +5272,13 @@ async function rendreHub(c, id) {
   remplir(c, tete, puces, corps)
   const nombres = { discussion: (resume.nonLus || 0) + (resume.nonLusSalons || 0) }
   const montrer = () => {
-    remplir(puces, pucesIcones(ONGLETS_HUB.map(([o, ic]) => [o, ic, nombres[o] || 0]), hubOnglet, (o) => { hubOnglet = o; montrer() }, 'sharo.hub.onglet.', true))
+    remplir(puces, pucesIcones(ONGLETS_HUB.map(([o, ic]) => [o, ic, nombres[o] || 0]), hubOnglet, (o) => { if (o === 'discussion') return ouvrirDiscussion(id); hubOnglet = o; montrer() }, 'sharo.hub.onglet.', true))
     corps.replaceChildren(squelette(4))
-    const f = { une: rendreUneHub, discussion: rendreDiscussionHub, agenda: rendreAgendaHub, bibliotheque: rendreBibliothequeHub, sondages: rendreSondagesHub, ressources: rendreRessourcesHub, membres: rendreMembresEtModeration }[hubOnglet]
+    const f = { une: rendreUneHub, agenda: rendreAgendaHub, bibliotheque: rendreBibliothequeHub, sondages: rendreSondagesHub, ressources: rendreRessourcesHub, membres: rendreMembresEtModeration }[hubOnglet]
     const onglet = hubOnglet
-    SH.page = { de: moi, f: async () => null }
+    SH.page = { de: moi, hub: id, f: async () => null }
     Promise.resolve().then(() => f(corps, h, () => montrer())).then((relire) => {
-      if (hubOnglet === onglet) SH.page = { de: moi, f: typeof relire === 'function' ? relire : async () => (hubOnglet === onglet && !['bibliotheque'].includes(onglet) ? montrerSilencieux() : null) }
+      if (hubOnglet === onglet) SH.page = { de: moi, hub: id, f: typeof relire === 'function' ? relire : async () => (hubOnglet === onglet && !['bibliotheque'].includes(onglet) ? montrerSilencieux() : null) }
     }).catch((x) => { corps.replaceChildren(); erreurVue(x, corps) })
   }
   // Relu sans squelette (un vote, une réponse arrivés d'ailleurs) : la rubrique se redessine en place.
@@ -4609,22 +5311,32 @@ function feuillePlusHub(h) {
 
 /** La Une : le prochain rendez-vous (réponse d'un geste), la discussion, les annonces, les collections. */
 async function rendreUneHub(c, h) {
-  const [u, resume] = [await api('/api/v1/sharo/hub/une?id=' + encodeURIComponent(h.id)), ((SH.hubs && SH.hubs.hubs) || []).find((x) => x.id === h.id) || {}]
+  const [u, so] = await Promise.all([api('/api/v1/sharo/hub/une?id=' + encodeURIComponent(h.id)), sharoAppel('sondagesHub', { groupe: h.id }).catch(() => ({}))])
+  const resume = ((SH.hubs && SH.hubs.hubs) || []).find((x) => x.id === h.id) || {}
+  const sondages = (so.sondages || []).filter((s) => !s.annule && !s.clos).sort((a, b) => b.cree - a.cree)
   const maintenant = Date.now() / 1000
   const evenements = u.evenements.map((e) => ({ ...e, quand: prochaineSeance(e, maintenant) })).filter((e) => e.quand !== null).sort((a, b) => a.quand - b.quand)
   const parties = []
   const prochain = evenements[0]
-  if (!prochain && u.peutCreer && sharoEcrit()) parties.push(boutonNouvelEvenement(h, true, null))
+  // Créer d'ici : un événement, un sondage (ils paraissent aussitôt sur cette page, chez tous les membres).
+  const creer = sharoEcrit() ? [
+    u.peutCreer ? el('button', { class: 'bouton bouton--doux', onclick: () => ouvrirPage((p) => rendreFormulaireEvenement(p, h, null, null)) }, icone('agenda'), T('sharo.ev.un')) : null,
+    so.peutCreer ? el('button', { class: 'bouton bouton--doux', onclick: () => ouvrirPage((p) => rendreFormulaireSondage(p, h)) }, icone('sondage'), T('sharo.sond.titre')) : null,
+  ].filter(Boolean) : []
+  if (creer.length) parties.push(el('div', { class: 'une-creer' }, creer))
   if (prochain) {
-    const carte = el('div', { class: 'carte carte-une' }, el('div', { class: 'carte-une__tete' }, icone('agenda'), el('span', { texte: T('sharo.une.prochain') }), u.peutCreer && sharoEcrit() ? el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': T('sharo.ev.nouveau'), title: T('sharo.ev.nouveau'), onclick: () => ouvrirPage((p) => rendreFormulaireEvenement(p, h, null, null)) }, icone('ajouter')) : null,
+    const carte = el('div', { class: 'carte carte-une' }, el('div', { class: 'carte-une__tete' }, icone('agenda'), el('span', { texte: T('sharo.une.prochain') }),
         el('button', { class: 'lien-doux', onclick: () => { hubOnglet = 'agenda'; montrerOnglet() }, texte: T('sharo.hub.onglet.agenda') + ' ›' })),
       el('div', { class: 'carte-seance carte-seance--nue' }, el('span', { class: 'date-pave' }, el('small', { texte: new Date(prochain.quand * 1000).toLocaleDateString(lang(), { weekday: 'short' }) }), el('b', { texte: String(new Date(prochain.quand * 1000).getDate()) })),
         el('span', { class: 'carte-seance__texte' }, el('b', { texte: prochain.titre || '—' }), el('small', { texte: [heureCourte(prochain.quand), prochain.lieu, T('sharo.ev.compte', { oui: prochain.oui || 0, peut: prochain.peutetre || 0 })].filter(Boolean).join(' · ') }))))
     if (sharoEcrit() && prochain.id && !(prochain.limite && prochain.limite < maintenant)) carte.append(choixReponse(prochain.maReponse, (r) => sharoAppel('repondreEvenementHub', { groupe: h.id, evenement: prochain.id, reponse: r })))
     parties.push(carte)
   }
+  parties.push(...sondages.slice(0, 3).map((s) => carteSondage(h, s, () => null)))
+  // Les rendez-vous suivants : ils mènent à l'agenda.
+  parties.push(...evenements.slice(1, 3).map((e) => carteDate(e.quand, e.titre, [heureCourte(e.quand), e.lieu].filter(Boolean).join(' · '), () => { hubOnglet = 'agenda'; montrerOnglet() })))
   const nonLus = (resume.nonLus || 0) + (resume.nonLusSalons || 0)
-  if (resume.dernier) parties.push(el('button', { class: 'carte carte-une', onclick: () => { hubOnglet = 'discussion'; montrerOnglet() } }, el('div', { class: 'carte-une__tete' }, icone('bulle'), el('span', { texte: T('sharo.hub.onglet.discussion') }), nonLus ? el('small', { texte: T('sharo.hub.nonLus', { n: nonLus }) }) : null),
+  if (resume.dernier) parties.push(el('button', { class: 'carte carte-une', onclick: () => ouvrirDiscussion(h.id) }, el('div', { class: 'carte-une__tete' }, icone('bulle'), el('span', { texte: T('sharo.hub.onglet.discussion') }), nonLus ? el('small', { texte: T('sharo.hub.nonLus', { n: nonLus }) }) : null),
     el('p', { class: 'carte-une__texte' }, el('b', { texte: (resume.dernier.pseudo || '?') + ' : ' }), resume.dernier.texte || '')))
   if (u.annonces.length) parties.push(el('h2', { class: 'titre-section', texte: T('sharo.hub.une.annonces') }), ...u.annonces.slice(0, 3).map((a) => el('div', { class: 'carte' }, el('p', { texte: a.texte }), el('small', { class: 'discret', texte: a.pseudo + ' · ' + jourCourt(a.le) }))))
   if (u.collections.length) parties.push(el('h2', { class: 'titre-section', texte: T('sharo.hub.une.collections') }), ...u.collections.map((x) => el('button', { class: 'carte carte-une', onclick: () => { hubOnglet = 'bibliotheque'; montrerOnglet() } },
@@ -4646,26 +5358,32 @@ function choixReponse(actuelle, repondre) {
 }
 
 // ── La discussion d'un hub : salons, messages, réponses, réactions ──
-async function rendreDiscussionHub(c, h) {
+async function rendreDiscussionHub(c, h, haut, bandes) {
   let salon = SH.salon[h.id] || 'general'
   let cherche = ''
   let vue = null
   const moiId = (h.membres.find((m) => m.moi) || {}).id
   const salons = el('div', { class: 'salons', role: 'tablist' })
-  const epingle = el('div', { class: 'epingle', hidden: true })
   const fil = el('div', { class: 'chat-fil', role: 'log', 'aria-live': 'polite' })
   const note = el('p', { class: 'note', hidden: true })
   const recherche = el('input', { class: 'champ champ--recherche', type: 'search', hidden: true, placeholder: T('sharo.msg.chercher'), 'aria-label': T('sharo.msg.chercher') })
   let repondre = null
+  // Ce que mon rôle peut créer dans ce hub (le « + »).
+  const plus = { evenement: false, sondage: false }
   const ecrire = sharoEcrit() ? composeur(T('sharo.msg.ecrireSalon'), async (texte, piece, reponse) => {
     const mentions = mentionsDe(texte, h.membres.filter((m) => !m.moi))
     await sharoAppel('envoyerMessageHub', { groupe: h.id, salon, texte, piece, reponse: reponse ? reponse.id : null, mentions })
+    fil.dataset.vu = ''
     await charger()
-  }, true, (f) => { repondre = f }) : el('p', { class: 'discret chat-lecture', texte: T('sharo.msg.sansDroit') })
+  }, () => [
+    plus.evenement ? ['agenda', '#b45309', T('sharo.ev.un'), () => ouvrirPage((p) => rendreFormulaireEvenement(p, h, null, null))] : null,
+    plus.sondage ? ['sondage', '#15803d', T('sharo.sond.titre'), () => ouvrirPage((p) => rendreFormulaireSondage(p, h))] : null,
+  ], (f) => { repondre = f }) : el('p', { class: 'discret chat-lecture', texte: T('sharo.msg.sansDroit') })
   const outils = el('div', { class: 'salons-outils' },
     el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': T('sharo.msg.chercher'), title: T('sharo.msg.chercher'), onclick: () => { recherche.hidden = !recherche.hidden; if (!recherche.hidden) recherche.focus(); else if (cherche) { recherche.value = ''; cherche = ''; charger() } } }, icone('rechercher')),
     el('button', { class: 'tete__bouton tete__bouton--nu', 'aria-label': T('sharo.salon.menu'), title: T('sharo.salon.menu'), onclick: () => feuilleSalon() }, icone('plus')))
-  remplir(c, el('div', { class: 'salons-rangee' }, salons, outils), recherche, epingle, note, fil, ecrire)
+  remplir(haut, el('div', { class: 'salons-rangee' }, salons, outils), recherche)
+  remplir(c, note, fil, ecrire)
   let minuterie
   recherche.addEventListener('input', () => { clearTimeout(minuterie); minuterie = setTimeout(() => { cherche = recherche.value.trim(); charger() }, 300) })
   const relire = () => charger()
@@ -4681,14 +5399,19 @@ async function rendreDiscussionHub(c, h) {
       note.hidden = false
       note.textContent = T('sharo.copie', { quand: quandCourt(g.le / 1000) })
     }
+    // Les événements et les sondages : dans le fil du salon général, et en haut s'ils attendent une réponse.
+    const [ev, so] = await Promise.all(['evenementsHub', 'sondagesHub'].map((x) => sharoAppel(x, { groupe: h.id }).catch(() => ({}))))
+    plus.evenement = !!ev.peutCreer
+    plus.sondage = !!so.peutCreer
+    const evenements = (ev.evenements || []).filter((x) => !x.archive)
+    const sondages = (so.sondages || []).filter((x) => !x.annule)
+    const ep = [...vue.messages].reverse().find((m) => m.epingle && !m.supprimePar)
+    remplir(bandes, ep ? el('button', { class: 'une-bande', title: T('sharo.msg.epingle'), onclick: () => viserMessage(ep.id) }, icone('epingle'), el('span', { texte: ep.texte || '' })) : null, ...bandesUne(h, evenements, sondages))
     const s = vue.salons.find((x) => x.id === salon)
     if (!s && salon !== 'general') { salon = 'general'; return charger() }
     salons.replaceChildren(...vue.salons.map((x) => el('button', { class: 'salon' + (x.sourdine ? ' salon--sourdine' : ''), role: 'tab', 'aria-selected': String(x.id === salon), onclick: () => { salon = SH.salon[h.id] = x.id; fil.dataset.vu = ''; fil.dataset.sig = ''; charger() } },
       icone(x.annonces ? 'cadenas' : x.sourdine ? 'sourdine' : 'diese'), el('span', { texte: x.id === 'general' ? T('sharo.salon.general') : x.nom }), x.nonLus && x.id !== salon ? el('i', { class: 'puce__nombre', texte: nombre(x.nonLus) }) : null)))
-    const ep = [...vue.messages].reverse().find((m) => m.epingle && !m.supprimePar)
-    epingle.hidden = !ep
-    if (ep) epingle.replaceChildren(icone('epingle'), el('span', {}, el('b', { texte: T('sharo.msg.epingle') + ' : ' }), ep.texte || ''))
-    dessinerMessages(fil, vue.messages, { hub: h, salon, vue, moi: moiId, messages: vue.messages, relire, cherche, repondre: repondre || null })
+    dessinerMessages(fil, vue.messages, { hub: h, salon, vue, moi: moiId, messages: vue.messages, relire, cherche, repondre: repondre || null, cartes: salon === 'general' && !cherche ? cartesDuFil(h, evenements, sondages, relire) : [] })
     if (ecrire.repondre) ecrire.hidden = !vue.peutEcrire
     if (sharoEcrit() && !vue.peutEcrire) note.hidden = false, note.textContent = T(s && s.annonces ? 'sharo.salon.lectureSeule' : 'sharo.msg.pasPermis')
     const nonLu = (s && s.nonLus) || (salon === 'general' && !SH.luGeneral[h.id])
@@ -4930,32 +5653,33 @@ async function imageReduite(f) {
 }
 
 // ── Les sondages d'un hub ──
+/** Un sondage : d'un toucher, mon vote ; les résultats en barres. `apres` : quand j'ai voté, ou clos. */
+function carteSondage(h, s, apres) {
+  const choisis = new Set(s.monVote || [])
+  const peutVoter = sharoEcrit() && !s.clos
+  const total = (s.compte || []).reduce((a, b) => a + b, 0)
+  const options = el('div', { class: 'options' })
+  const voter = async (choix) => { if (await gesteSharo(sharoAppel('sondageHub', { groupe: h.id, action: 'voter', sondage: s.id, choix }), null, T('sharo.sond.vote'))) { surSharo(); apres() } }
+  const dessiner = () => options.replaceChildren(...s.options.map((o, k) => {
+    const n = s.compte ? s.compte[k] || 0 : null
+    const mien = choisis.has(k)
+    return el('button', { class: 'option' + (mien ? ' option--mienne' : ''), disabled: !peutVoter, 'aria-pressed': String(mien), onclick: () => {
+      if (s.multiple) { mien ? choisis.delete(k) : choisis.add(k); dessiner() } else voter([k])
+    } }, n !== null && total ? el('i', { class: 'option__rempli', style: 'width:' + Math.round((100 * n) / total) + '%' }) : null,
+      el('span', { class: 'option__rond' }, mien ? icone('coche') : null), el('span', { class: 'option__texte', texte: o }), n !== null ? el('small', { texte: String(n) }) : null)
+  }))
+  dessiner()
+  const regles = [s.clos ? T('sharo.sond.clos') : s.fin ? T('sharo.sond.closLe', { quand: jourCourt(s.fin) + ' ' + heureCourte(s.fin) }) : null, T(s.multiple ? 'sharo.sond.plusieurs' : 'sharo.sond.un'), s.masque ? T('sharo.sond.masque') : null, T('sharo.sond.votants', { n: s.votants || 0 })].filter(Boolean).join(' · ')
+  return el('div', { class: 'carte sondage' }, el('b', { class: 'sondage__question', texte: s.question }), el('small', { class: 'discret', texte: regles }), options,
+    s.compte === null ? el('p', { class: 'discret', texte: T('sharo.sond.apres') }) : null,
+    peutVoter && s.multiple ? el('button', { class: 'bouton bouton--plein', texte: T('sharo.sond.voter'), onclick: () => voter([...choisis]) }) : null,
+    sharoEcrit() && s.peutClore && !s.clos ? el('button', { class: 'bouton bouton--doux', texte: T('sharo.sond.clore'), onclick: (ev) => { if (confirm(T('sharo.sond.cloreConfirmer'))) gesteSharo(sharoAppel('sondageHub', { groupe: h.id, action: 'clore', sondage: s.id }), ev.currentTarget).then((x) => { if (x) { surSharo(); apres() } }) } }) : null)
+}
 async function rendreSondagesHub(c, h) {
   const r = await sharoAppel('sondagesHub', { groupe: h.id })
   const l = (r.sondages || []).filter((s) => !s.annule).sort((a, b) => Number(a.clos) - Number(b.clos) || b.cree - a.cree)
-  const carte = (s) => {
-    const choisis = new Set(s.monVote || [])
-    const peutVoter = sharoEcrit() && !s.clos
-    const total = (s.compte || []).reduce((a, b) => a + b, 0)
-    const options = el('div', { class: 'options' })
-    const voter = async (choix) => { if (await gesteSharo(sharoAppel('sondageHub', { groupe: h.id, action: 'voter', sondage: s.id, choix }), null, T('sharo.sond.vote'))) surSharo() }
-    const dessiner = () => options.replaceChildren(...s.options.map((o, k) => {
-      const n = s.compte ? s.compte[k] || 0 : null
-      const mien = choisis.has(k)
-      return el('button', { class: 'option' + (mien ? ' option--mienne' : ''), disabled: !peutVoter, 'aria-pressed': String(mien), onclick: () => {
-        if (s.multiple) { mien ? choisis.delete(k) : choisis.add(k); dessiner() } else voter([k])
-      } }, n !== null && total ? el('i', { class: 'option__rempli', style: 'width:' + Math.round((100 * n) / total) + '%' }) : null,
-        el('span', { class: 'option__rond' }, mien ? icone('coche') : null), el('span', { class: 'option__texte', texte: o }), n !== null ? el('small', { texte: String(n) }) : null)
-    }))
-    dessiner()
-    const regles = [s.clos ? T('sharo.sond.clos') : s.fin ? T('sharo.sond.closLe', { quand: jourCourt(s.fin) + ' ' + heureCourte(s.fin) }) : null, T(s.multiple ? 'sharo.sond.plusieurs' : 'sharo.sond.un'), s.masque ? T('sharo.sond.masque') : null, T('sharo.sond.votants', { n: s.votants || 0 })].filter(Boolean).join(' · ')
-    return el('div', { class: 'carte sondage' }, el('b', { class: 'sondage__question', texte: s.question }), el('small', { class: 'discret', texte: regles }), options,
-      s.compte === null ? el('p', { class: 'discret', texte: T('sharo.sond.apres') }) : null,
-      peutVoter && s.multiple ? el('button', { class: 'bouton bouton--plein', texte: T('sharo.sond.voter'), onclick: () => voter([...choisis]) }) : null,
-      sharoEcrit() && s.peutClore && !s.clos ? el('button', { class: 'bouton bouton--doux', texte: T('sharo.sond.clore'), onclick: (ev) => { if (confirm(T('sharo.sond.cloreConfirmer'))) gesteSharo(sharoAppel('sondageHub', { groupe: h.id, action: 'clore', sondage: s.id }), ev.currentTarget).then((x) => x && surSharo()) } }) : null)
-  }
   remplir(c, sharoEcrit() && r.peutCreer ? el('button', { class: 'bouton bouton--doux bouton--ligne', onclick: () => ouvrirPage((p) => rendreFormulaireSondage(p, h)) }, icone('ajouter'), T('sharo.sond.nouveau')) : null,
-    l.length ? l.map(carte) : el('p', { class: 'discret', texte: T('sharo.sond.aucun') }))
+    l.length ? l.map((s) => carteSondage(h, s, () => null)) : el('p', { class: 'discret', texte: T('sharo.sond.aucun') }))
 }
 function rendreFormulaireSondage(c, h) {
   const question = el('input', { class: 'champ', maxlength: '300', placeholder: T('sharo.sond.question'), 'aria-label': T('sharo.sond.question') })
@@ -5363,7 +6087,7 @@ const boutonPartager = (portee) => (capacites.modules.partages
   ? el('p', {}, el('button', { class: 'bouton', onclick: () => ouvrirPage((p) => rendrePartagerSharo(p, portee)), texte: T('sharo.partager') }))
   : null)
 
-async function rendrePartagerSharo(c, portee) {
+async function rendrePartagerSharo(c, portee, pour) {
   const [e, a] = await Promise.all([api('/api/v1/sharo'), api('/api/v1/sharo/apercu?' + new URLSearchParams(portee))])
   if (!e.actif) return remplir(c, el('p', { class: 'note', texte: T('sharo.inactif') }))
   const choisis = new Set()
@@ -5372,6 +6096,8 @@ async function rendrePartagerSharo(c, portee) {
   const nomDe = (cle) => ((e.publics || []).find((x) => x.cle === cle) || {}).nom || '?'
   const caseDe = (p) => {
     const cb = el('input', { type: 'checkbox' })
+    // Venu du profil d'un ami : il est déjà choisi.
+    if (p.cle === pour) { cb.checked = true; requestAnimationFrame(() => cb.dispatchEvent(new Event('change'))) }
     cb.addEventListener('change', () => {
       if (cb.checked) choisis.add(p.cle)
       else choisis.delete(p.cle)
@@ -5481,6 +6207,8 @@ async function demarrer() {
     ouvrirFlux()
   } else etat(T('connecte'), true)
   afficher('accueil')
+  if (capacites.modules.sharo) verifierAlertes()
+  suivreCible()
 }
 
 /** Les onglets : seulement ce que l'appareil a le droit de faire (pas de bouton qui ne mènerait nulle part). */

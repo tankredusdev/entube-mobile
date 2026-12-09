@@ -4,7 +4,7 @@
 // - Les requêtes des éléments `<audio>`/`<video>` et des sous-titres (`t/api/v1/…`, plages comprises) sont
 //   confiées à la page, qui tient la liaison WebRTC avec le PC ; la réponse revient ici, morceau par morceau.
 //   Rien de ce qui vient du PC n'est gardé.
-const VERSION = 'entube-porte-2.55.2-547d069e857f'
+const VERSION = 'entube-porte-2.55.6-be1c24264ffa'
 const BASE = self.registration.scope.replace(location.origin, '')
 const TUNNEL = BASE + 't/'
 const ENVELOPPE = ['', 'index.html', 'app.js', 'app.css', 'porte.js', 'entube_porte.js', 'entube_porte_bg.wasm', 'textes.json', 'manifest.webmanifest', 'icone.svg', 'icone-256.png', 'icone-192.png', 'icone-512.png', 'apple-touch-icon.png'].map((f) => BASE + f)
@@ -57,4 +57,21 @@ self.addEventListener('fetch', (ev) => {
       })
       .catch(() => caches.match(u.pathname).then((r) => r || Response.error()))
   )
+})
+
+// Une notification du PC (Web Push), application fermée : montrée telle quelle ; la toucher ouvre la conversation ou le hub.
+self.addEventListener('push', (ev) => {
+  let d = {}
+  try { d = ev.data.json() } catch (e) { /* sans texte */ }
+  ev.waitUntil(self.registration.showNotification(d.titre || 'EnTube', { body: d.corps || '', tag: d.ou || undefined, renotify: !!d.ou, icon: 'icone-192.png', badge: 'icone-192.png', data: { ou: d.ou || '' } }))
+})
+self.addEventListener('notificationclick', (ev) => {
+  ev.notification.close()
+  const ou = (ev.notification.data && ev.notification.data.ou) || ''
+  ev.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (l) => {
+    const c = l.find((x) => x.url.startsWith(self.registration.scope))
+    if (!c) return self.clients.openWindow(self.registration.scope + (ou ? '#o=' + encodeURIComponent(ou) : ''))
+    await c.focus().catch(() => null)
+    c.postMessage({ type: 'entube-ouvrir', ou })
+  }))
 })
