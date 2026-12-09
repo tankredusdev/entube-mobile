@@ -2587,6 +2587,8 @@ function construireLecteur() {
   L.vueParoles = el('div', { class: 'scene-liste paroles', hidden: true, 'aria-live': 'off' })
   // Le doigt qui fait défiler les paroles : la ligne en cours n'est plus suivie pendant 4 s.
   L.vueParoles.addEventListener('touchmove', () => { parolesTouchees = Date.now() }, { passive: true })
+  // Le rond « Traduction » s'efface au repos et revient au moindre toucher des paroles.
+  for (const ev of ['pointerdown', 'touchstart', 'scroll']) L.vueParoles.addEventListener(ev, reveillerTraduction, { passive: true })
   L.vueInfos = el('div', { class: 'scene-liste', hidden: true })
   L.scene = el('div', { class: 'lecteur__scene' }, L.image, L.video, L.vueFile, L.vueParoles, L.vueInfos)
 
@@ -3260,15 +3262,28 @@ function redessinerParoles() {
   majParoles()
   if (typeof molMaj === 'function') molMaj(true)
 }
-/** Le bouton « Traduction » en tête des paroles, et ce qui se passe quand elle n'est pas encore là. */
+/**
+ * Le rond « Traduction », posé dans le coin des paroles sans leur prendre de place : il s'efface après
+ * quelques secondes (la traduction, elle, reste) et revient dès qu'on touche les paroles. Dessous, tant
+ * qu'elle n'est pas là, une note dit ce qui se passe.
+ */
 function barreTraduction(p, id) {
   if (!parolesTraduisibles(p)) return null
   const vers = p.traduction ? p.traduction.vers : p.vers
-  const bouton = el('button', { class: 'paroles__traduire', 'aria-pressed': String(!!prefs.parolesTraduites), onclick: () => basculerTraduction(id) },
-    icone('traduction'), T('paroles.traduction'), vers ? el('small', { texte: nomLangue(vers) }) : null)
+  const nom = T('paroles.traduction') + (vers ? ' · ' + nomLangue(vers) : '')
+  const bouton = el('button', { class: 'paroles__traduire', 'aria-pressed': String(!!prefs.parolesTraduites), 'aria-label': nom, title: nom, onclick: () => basculerTraduction(id) },
+    icone('traduction'), vers ? el('small', { texte: String(vers).slice(0, 2).toUpperCase() }) : null)
   let note = null
   if (prefs.parolesTraduites && (!p.traduction || p.enCours)) note = el('p', { class: 'discret paroles__note', texte: T(p.enCours ? 'paroles.traductionEnCours' : p.peutTraduire ? 'paroles.traduire' : 'paroles.traduirePc') })
-  return el('div', { class: 'paroles__barre' }, bouton, note)
+  return el('div', { class: 'paroles__barre' }, el('div', { class: 'paroles__coin' }, bouton), note)
+}
+/** Montre le rond « Traduction », puis le laisse s'effacer au bout de 3 s sans toucher. */
+function reveillerTraduction() {
+  const b = L.vueParoles && L.vueParoles.querySelector('.paroles__barre')
+  if (!b) return
+  b.removeAttribute('data-repos')
+  clearTimeout(reveillerTraduction.m)
+  reveillerTraduction.m = setTimeout(() => b.setAttribute('data-repos', ''), 3000)
 }
 let parolesTouchees = 0
 function majParoles() {
@@ -3295,6 +3310,7 @@ function majParoles() {
       } else if (p.texte && trad) remplir(L.vueParoles, barre, el('div', { class: 'paroles__texte paroles__texte--traduit' }, p.texte.split('\n').map((l, i) => el('p', {}, l.trim() ? l : ' ', sous(i)))))
       else if (p.texte) remplir(L.vueParoles, barre, el('p', { class: 'paroles__texte', texte: p.texte }))
       else remplir(L.vueParoles, el('p', { class: 'discret paroles__rien', texte: T('paroles.aucune') }))
+      reveillerTraduction()
     })
     return
   }

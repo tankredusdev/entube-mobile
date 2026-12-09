@@ -632,13 +632,16 @@ body:not(.lecteur-ouvert) .voile { bottom: calc(var(--nav) + env(safe-area-inset
 .paroles__texte { white-space: pre-line; font-size: 1rem; line-height: 1.5; }
 .paroles__rien { text-align: center; margin-top: 30%; }
 /* La traduction des paroles (3 déc.) : un bouton en tête, la ligne traduite en petit sous l'originale. */
-.paroles__barre { position: sticky; top: 0; z-index: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 2px 0 8px; background: linear-gradient(var(--fond) 75%, transparent); }
-.paroles__traduire { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--surface); color: var(--texte); font-size: 0.85rem; font-weight: 600; }
-.paroles__traduire svg { width: 18px; height: 18px; }
-.paroles__traduire small { color: var(--discret); font-weight: 500; }
-.paroles__traduire[aria-pressed="true"] { background: var(--accent); color: var(--accent-texte); }
-.paroles__traduire[aria-pressed="true"] small { color: inherit; opacity: 0.85; }
-.paroles__note { margin: 0; font-size: 0.8rem; }
+/* Le rond « Traduction » : dans le coin, par-dessus les paroles (il ne prend pas de ligne), effacé au repos. */
+.paroles__barre { position: sticky; top: 0; z-index: 1; height: 0; }
+.paroles__coin { display: flex; justify-content: flex-end; }
+.paroles__traduire { position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--bord); border-radius: 50%; background: var(--surface); color: var(--discret); box-shadow: 0 2px 8px rgb(0 0 0 / 0.18); transition: opacity 0.4s, visibility 0.4s, background 0.2s; }
+.paroles__traduire svg { width: 22px; height: 22px; }
+.paroles__traduire small { position: absolute; right: -2px; bottom: -2px; min-width: 20px; padding: 1px 4px; border-radius: 999px; background: var(--fond); color: var(--texte); font-size: 0.62rem; font-weight: 700; line-height: 1.3; }
+.paroles__traduire[aria-pressed="true"] { background: var(--accent); color: var(--accent-texte); border-color: transparent; }
+.paroles__barre[data-repos] .paroles__traduire { opacity: 0; visibility: hidden; }
+.paroles__note { position: absolute; top: 0; left: 0; right: 52px; margin: 0; padding: 6px 10px; border-radius: 10px; background: var(--surface); font-size: 0.8rem; }
+@media (prefers-reduced-motion: reduce) { .paroles__traduire { transition: none; } }
 .paroles__ligne span { display: block; }
 .paroles__trad { display: block; margin-top: 2px; font-size: 0.86rem; font-weight: 500; font-style: italic; color: var(--accent-lisible); }
 .paroles__texte--traduit { white-space: normal; }
