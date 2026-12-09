@@ -284,7 +284,7 @@ async function api(chemin, options) {
   if (r.status === 401) throw new NonAutorise()
   derniereSynchro = Date.now()
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(j.message || r.statusText)
+  if (!r.ok) { const x = new Error(j.message || r.statusText); x.statut = r.status; throw x }
   return j
 }
 
@@ -2289,6 +2289,15 @@ async function passerIci(id, position, rang, fileDonnee, options = {}) {
     media.play().catch(() => { ici.info = T('ici.toucherLire'); majLecteur() })
     majLecteur()
   } catch (x) {
+    if (depassee()) return
+    // Un titre absent du PC (disque débranché, fichier déplacé) : on passe au suivant dans le même sens, comme
+    // le PC ; sinon la lecture restait bloquée dessus, ⏮ ⏭ compris (retour du 9 déc.).
+    const k = rang ?? file.findIndex((x_) => x_.id === id)
+    const sens = options.sens || 1
+    if (x.statut === 404 && k >= 0 && file[k + sens]) {
+      etat(x.message, false)
+      return passerIci(file[k + sens].id, 0, k + sens, file, { sens })
+    }
     ici.info = x.message
     majLecteur()
     // Refusé par le PC (format qu'un téléphone ne lit pas) : proposé sur le PC ; sinon, le message seul.
@@ -2408,7 +2417,7 @@ function choisirLangue(rang) {
 function sauterIci(sens) {
   const k = ici.rang + sens
   if (k < 0 || k >= ici.file.length) { if (ici.media) ici.media.pause(); return }
-  passerIci(ici.file[k].id, 0, k, ici.file)
+  passerIci(ici.file[k].id, 0, k, ici.file, { sens })
 }
 
 /**
