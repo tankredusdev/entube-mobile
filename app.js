@@ -34,7 +34,7 @@ let derniereSynchro = 0
 // ── Préférences de ce téléphone (06_PROPOSITIONS : données mobiles et stockage) ──
 // Gardées sur le téléphone seulement : ce sont ses données et sa place.
 const PREFS_CLE = 'entube.prefs'
-const PREFS_DEFAUT = { wifiSeul: true, limite: 0, enCharge: false, alertes: false, sortie: 'pc', navigation: 'classique', sansBlanc: false, silenceGarde: 0.5, parolesTraduites: false, molParoles: false }
+const PREFS_DEFAUT = { wifiSeul: true, limite: 0, enCharge: false, alertes: false, sortie: 'pc', navigation: 'classique', sansBlanc: false, silenceGarde: 0.5, parolesTraduites: false, molParoles: false, autoFavoris: false, autoRecents: false }
 const prefs = (() => { try { return { ...PREFS_DEFAUT, ...JSON.parse(localStorage.getItem(PREFS_CLE) || '{}') } } catch (e) { return { ...PREFS_DEFAUT } } })()
 const garderPrefs = () => { try { localStorage.setItem(PREFS_CLE, JSON.stringify(prefs)) } catch (e) { /* gardé pour cette visite */ } }
 const lireLocal = (cle, defaut) => { try { return JSON.parse(localStorage.getItem(cle) || 'null') ?? defaut } catch (e) { return defaut } }
@@ -102,6 +102,64 @@ async function synchroniserGardes() {
     }
   } finally { syncEnCours = false }
 }
+
+// ── Musique gardée d'office (#136) : les favoris du PC et les albums écoutés récemment arrivent seuls sur
+// le téléphone (mêmes conditions que les albums gardés : Wi-Fi, en charge si demandé). Ce qui arrive ainsi
+// est marqué « auto » : quand la place manque (la limite des réglages, sinon 5 Go pour ce qui est gardé
+// d'office), les plus anciens partent d'eux-mêmes — d'abord ceux qui ne sont plus voulus. Ce qu'on a
+// gardé soi-même ne part jamais.
+const LIMITE_AUTO = 5e9
+let autoEnCours = false
+async function synchroniserAuto() {
+  if (!(prefs.autoFavoris || prefs.autoRecents) || autoEnCours || !capacites || !capacites.modules.streaming) return
+  if (!(await reseauPermis(true))) return
+  if (prefs.enCharge && (await enCharge()) === false) return
+  autoEnCours = true
+  try {
+    const r = await api('/api/v1/raccourcis').catch(() => null)
+    if (!r) return
+    const voulus = new Map()
+    if (prefs.autoFavoris) for (const x of r.favoris || []) if (x.genre !== 'video') voulus.set(x.id, x)
+    if (prefs.autoRecents) {
+      const albums = []
+      for (const x of r.recents || []) if (x.genre !== 'video' && x.album && !albums.some((a) => a.artiste === x.artiste && a.album === x.album)) albums.push({ artiste: x.artiste, album: x.album })
+      for (const a of albums.slice(0, 5)) {
+        const titres = await api('/api/v1/album?artiste=' + encodeURIComponent(a.artiste) + '&nom=' + encodeURIComponent(a.album)).catch(() => [])
+        for (const x of titres) if (x.genre !== 'video') voulus.set(x.id, { ...x, album: x.album || a.album })
+      }
+    }
+    await listeHorsLigne()
+    const manquants = [...voulus.values()].filter((x) => !HL.liste.some((e) => e.id === x.id))
+    for (const x of manquants) {
+      libererPlaceAuto(voulus)
+      await listeHorsLigne()
+      if (placeAuto().pris >= placeAuto().plafond) break
+      await telechargerIci([{ ...x, auto: true }])
+      // La place manque : on s'arrête. Un fichier absent du PC est seulement passé (et ne s'affiche pas en erreur).
+      if (HL.plein) break
+      HL.erreur = ''
+    }
+    libererPlaceAuto(voulus)
+  } finally { autoEnCours = false }
+}
+/** La place qui compte pour ce qui est gardé d'office : tout, s'il y a une limite ; sinon ce qui est « auto ». */
+function placeAuto() {
+  const somme = (l) => l.reduce((n, e) => n + (e.taille || 0), 0)
+  return prefs.limite ? { pris: somme(HL.liste), plafond: prefs.limite } : { pris: somme(HL.liste.filter((e) => e.auto)), plafond: LIMITE_AUTO }
+}
+/** Au-delà de 90 % de la place : les plus anciens gardés d'office partent, d'abord ceux qui ne sont plus voulus. */
+function libererPlaceAuto(voulus) {
+  const p = placeAuto()
+  if (p.pris < p.plafond * 0.9) return
+  const candidats = HL.liste.filter((e) => e.auto).sort((a, b) => Number(voulus.has(a.id)) - Number(voulus.has(b.id)) || (a.le || 0) - (b.le || 0))
+  let pris = p.pris
+  for (const e of candidats) {
+    if (pris < p.plafond * 0.8) break
+    pris -= e.taille || 0
+    supprimerHorsLigne(e.id)
+    HL.liste = HL.liste.filter((x) => x.id !== e.id)
+  }
+}
 const vignettes = new Map()
 const $ = (s) => document.querySelector(s)
 
@@ -150,6 +208,7 @@ const ICONES = {
   aleatoire: '<path d="M3 7h2.5c4.5 0 6.5 10 11 10H21M18 14l3 3-3 3M3 17h2.5c1.6 0 2.9-1.3 4-3M13.4 9.3C14.4 8 15.4 7 17 7h4M18 4l3 3-3 3"/>',
   repetition: '<path d="M4 11.5V10a3.5 3.5 0 0 1 3.5-3.5H20M17 3.5l3 3-3 3M20 12.5V14a3.5 3.5 0 0 1-3.5 3.5H4M7 20.5l-3-3 3-3"/>',
   ajouter: '<path d="M12 5v14M5 12h14"/>',
+  ajoutFile: '<path d="M4 6h13M4 11.5h9M4 17h9"/><path d="M18 13v8M14 17h8"/>',
   coeur: '<path d="M12 20.3s-7.8-4.6-7.8-10.4A4.4 4.4 0 0 1 12 7.1a4.4 4.4 0 0 1 7.8 2.8c0 5.8-7.8 10.4-7.8 10.4z"/>',
   telecharger: '<path d="M12 3.5v12M7 10.5l5 5 5-5M5 20.5h14"/>',
   partager: '<path d="M12 15V3.5M7.5 8 12 3.5 16.5 8M6 11.5H5v9h14v-9h-1"/>',
@@ -603,7 +662,37 @@ function ligne(e, liste) {
     vignette(e.vignette ? e.id : null, e.genre === 'video' ? 'vignette vignette--video' : 'vignette'),
     el('span', {}, el('b', { texte: e.titre || '—' }), el('small', { texte: [e.artiste, e.album, e.annee].filter(Boolean).join(' · ') })),
     surCeTelephone(e.id) ? marqueIci() : null), actions),
+  peutLire() ? el('button', { class: 'ajout-file', 'aria-label': T('file.ajouter'), title: T('file.ajouter'), onclick: (ev) => ajouterUnAFile(e, ev.currentTarget) }, icone('ajoutFile')) : null,
   el('button', { class: 'plus', 'aria-label': T('actions.titre'), onclick: actions }, icone('plus')))
+}
+
+/** L'icône au bout d'une ligne (#136) : ajouté à la file, une coche verte 3 secondes, et une bulle pour annuler. */
+async function ajouterUnAFile(e, b) {
+  try {
+    await ajouterFile([e.id])
+  } catch (x) {
+    return etat((x && x.message) || String(x), false)
+  }
+  b.classList.add('ajout-file--fait')
+  b.replaceChildren(icone('coche'))
+  clearTimeout(b._t)
+  b._t = setTimeout(() => { b.classList.remove('ajout-file--fait'); b.replaceChildren(icone('ajoutFile')) }, 3000)
+  bulleFile(T('file.ajoute'), () => {
+    const f = fileActive()
+    const i = f.items.map((x) => x.id).lastIndexOf(e.id)
+    if (i >= 0 && i !== f.rang) fileRetirer(i)
+    clearTimeout(b._t)
+    b.classList.remove('ajout-file--fait')
+    b.replaceChildren(icone('ajoutFile'))
+  })
+}
+function bulleFile(texte, annuler) {
+  let d = $('#bulleFile')
+  if (!d) { d = el('div', { id: 'bulleFile', class: 'bulle-file', role: 'status' }); document.body.append(d) }
+  clearTimeout(d._t)
+  d.replaceChildren(el('span', { texte }), el('button', { class: 'bulle-file__annuler', onclick: () => { annuler(); d.classList.remove('vu') }, texte: T('file.annuler') }))
+  d.classList.add('vu')
+  d._t = setTimeout(() => d.classList.remove('vu'), 3000)
 }
 
 // ── Écoute hors connexion (cahier v1.8 § 19.9) ─────────────────────────
@@ -681,6 +770,7 @@ async function dataUrlVignette(id) {
 async function telechargerIci(titres) {
   await listeHorsLigne()
   HL.erreur = ''
+  HL.plein = false
   for (const x of titres) {
     if (HL.liste.some((e) => e.id === x.id) || HL.encours.has(x.id)) continue
     const p = HL.partiels.find((e) => e.id === x.id)
@@ -694,6 +784,7 @@ async function telechargerIci(titres) {
     } catch (e) {
       if (e instanceof NonAutorise) return oublierLocalement(T('appairage.retire'))
       const p = await txHL(['partiels'], 'readonly', (t) => t.objectStore('partiels').get(x.id)).catch(() => null)
+      HL.plein = !!(e && (e.plein || e.name === 'QuotaExceededError'))
       HL.erreur = e && e.name === 'QuotaExceededError' ? T('horsLigne.plein') : e && e.plein ? e.message : p && p.fait ? T('horsLigne.interrompu', { titre: x.titre || '—' }) : (e.message || String(e))
     } finally {
       HL.encours.delete(x.id)
@@ -715,7 +806,7 @@ async function telechargerUn(x) {
     // Pas de reprise possible (le fichier a changé sur le PC, ou pas de plage) : on repart de zéro.
     if (p) await txHL(['morceaux', 'partiels'], 'readwrite', (t) => { enleverMorceaux(t, x.id); t.objectStore('partiels').delete(x.id) })
     p = {
-      id: x.id, titre: x.titre || '', artiste: x.artiste || '', album: x.album || '', piste: x.piste || 0, duree: x.duree || 0, vignette: x.vignette || null,
+      id: x.id, auto: !!x.auto, titre: x.titre || '', artiste: x.artiste || '', album: x.album || '', piste: x.piste || 0, duree: x.duree || 0, vignette: x.vignette || null,
       genre: m.genre || 'audio', type: rep.headers.get('content-type') || 'application/octet-stream',
       total: plage ? Number(plage[2]) : Number(rep.headers.get('content-length')) || 0, fait: 0, n: 0,
     }
@@ -767,7 +858,7 @@ async function telechargerUn(x) {
   if (p.total && p.fait !== p.total) throw new Error(T('horsLigne.interrompu', { titre: x.titre || '—' }))
   const image = p.vignette ? await dataUrlVignette(x.id) : null
   await txHL(['elements', 'partiels'], 'readwrite', (t) => {
-    t.objectStore('elements').put({ id: x.id, titre: p.titre, artiste: p.artiste, album: p.album, piste: p.piste, duree: p.duree, genre: p.genre, type: p.type, taille: p.fait, morceaux: p.n, image, le: Date.now() })
+    t.objectStore('elements').put({ id: x.id, titre: p.titre, artiste: p.artiste, album: p.album, piste: p.piste, duree: p.duree, genre: p.genre, type: p.type, taille: p.fait, morceaux: p.n, image, le: Date.now(), auto: !!p.auto })
     t.objectStore('partiels').delete(x.id)
   })
 }
@@ -775,7 +866,8 @@ async function telechargerUn(x) {
 async function reprendreHorsLigne() {
   await listeHorsLigne()
   if (HL.partiels.length && capacites && capacites.modules.streaming && (await reseauPermis(true))) await telechargerIci(HL.partiels.map((p) => ({ ...p })))
-  synchroniserGardes()
+  await synchroniserGardes()
+  synchroniserAuto()
 }
 /** « Sur ce téléphone » : la destination dite, puis le réseau vérifié, avant de rien télécharger. */
 async function demanderIci(titres) {
@@ -1542,6 +1634,8 @@ function rendreReglages(c) {
   const a = capacites.appareil
   const theme = prefs.theme || 'pc'
   const segment = el('span', { class: 'segment', role: 'radiogroup', 'aria-label': T('reglages.apparence') }, ['pc', 'clair', 'sombre'].map((t) => el('button', { role: 'radio', 'aria-checked': String(theme === t), onclick: (ev) => { ev.stopPropagation(); prefs.theme = t; garderPrefs(); appliquerApparence(); rendreReglages(c) }, texte: T('reglages.theme.' + t) })))
+  const style = navigationMolette() ? 'molette' : styleNormal()
+  const segmentStyle = el('span', { class: 'segment', role: 'radiogroup', 'aria-label': T('reglages.style') }, ['classique', 'molette', 'verre'].map((s) => el('button', { role: 'radio', 'aria-checked': String(style === s), onclick: (ev) => { ev.stopPropagation(); choisirNavigation(s); rendreReglages(c) }, texte: T('reglages.style.' + s) })))
   const qualite = prefs.qualite || 'auto'
   const oublier = async () => {
     if (!confirm(T('reglages.oublierConfirmer'))) return
@@ -1557,6 +1651,7 @@ function rendreReglages(c) {
       ligneReglage('cle', '#0ea5e9', T('reglages.droitsTitre'), a.nom, () => pageReglage(T('reglages.droitsTitre'), el('div', { class: 'carte' }, el('b', { texte: a.nom }), el('p', { class: 'discret', texte: T('reglages.droits', { droits: a.scopes.map((s) => T('droit.' + s.replace('.', '_'))).join(', ') }) }))))),
     el('div', { class: 'groupe-reglages' },
       ligneReglage('soleil', '#7c3aed', T('reglages.apparence'), null, null, segment),
+      ligneReglage('molette', '#64748b', T('reglages.style'), null, null, segmentStyle),
       capacites.modules.streaming ? ligneReglage('film', 'var(--accent)', T('reglages.qualite'), T('reglages.qualite.' + qualite), () => pageReglage(T('reglages.qualite'), choixQualite)) : null,
       capacites.modules.streaming ? ligneReglage('musique', '#16a34a', T('reglages.sansBlanc'), prefs.sansBlanc ? T('reglages.sansBlancGarde', { s: texteSilence(prefs.silenceGarde) }) : T('reglages.sansBlancNon'), () => pageReglage(T('reglages.sansBlanc'), choixSansBlanc)) : null,
       ligneReglage('telecharger', '#0ea5e9', T('reglages.telechargements'), T('horsLigne.resume', { n: HL.liste.length, taille: octets(HL.liste.reduce((n, e) => n + (e.taille || 0), 0)) }), () => pageReglage(T('reglages.telechargements'), () => { const d = el('div', { class: 'hors-ligne' }); rendreHorsLigne(d); return d })),
@@ -1680,6 +1775,12 @@ function carteDonnees() {
   const alertes = el('input', { type: 'checkbox' })
   alertes.checked = prefs.alertes
   alertes.addEventListener('change', () => { prefs.alertes = alertes.checked; garderPrefs(); activiteVue = null; surveillerActivite() })
+  const autoFav = el('input', { type: 'checkbox' })
+  autoFav.checked = prefs.autoFavoris
+  autoFav.addEventListener('change', () => { prefs.autoFavoris = autoFav.checked; garderPrefs(); synchroniserAuto() })
+  const autoRec = el('input', { type: 'checkbox' })
+  autoRec.checked = prefs.autoRecents
+  autoRec.addEventListener('change', () => { prefs.autoRecents = autoRec.checked; garderPrefs(); synchroniserAuto() })
   const charge = el('input', { type: 'checkbox' })
   charge.checked = prefs.enCharge
   charge.addEventListener('change', () => { prefs.enCharge = charge.checked; garderPrefs() })
@@ -1701,6 +1802,10 @@ function carteDonnees() {
     el('p', { class: 'discret', texte: T('donnees.wifiAide') }),
     el('label', { class: 'rangee' }, el('span', { texte: T('donnees.limite') }), limite),
     el('label', { class: 'rangee' }, charge, el('span', { texte: T('donnees.enCharge') })),
+    el('b', { class: 'sous-titre-carte', texte: T('auto.titre') }),
+    el('label', { class: 'rangee' }, autoFav, el('span', { texte: T('auto.favoris') })),
+    el('label', { class: 'rangee' }, autoRec, el('span', { texte: T('auto.recents') })),
+    el('p', { class: 'discret', texte: T('auto.aide') }),
     el('label', { class: 'rangee' }, alertes, el('span', { texte: T('activite.alertes') })),
     place)
 }
@@ -2568,6 +2673,13 @@ L.vue = 'pochette'
 /** Un grand écran (tablette) : le lecteur reste ouvert à droite, à la place du mini-lecteur. */
 const grandEcran = window.matchMedia('(min-width: 900px) and (min-height: 560px)')
 
+/** Se déplacer dans le morceau (le grand curseur ou celui du mini-lecteur), ici ou sur le PC. */
+function allerA(s) {
+  if (ici.media) ici.media.currentTime = s
+  else commande({ action: 'seek', position: s })
+  setTimeout(() => { if (tenu === 'position') tenu = null }, 1500)
+}
+
 function construireLecteur() {
   // Le mini-lecteur : glisser à gauche ou à droite passe au morceau suivant ou précédent.
   L.miniImage = vignette(null, 'mini__image')
@@ -2577,10 +2689,19 @@ function construireLecteur() {
   L.miniAppareils = el('button', { class: 'mini__bouton', 'aria-label': T('ici.ecouterSur'), onclick: (ev) => { ev.stopPropagation(); ouvrirFeuille('appareils') } }, icone('appareil'))
   L.miniLire = el('button', { class: 'mini__bouton', 'aria-label': T('lecture.pause'), onclick: (ev) => { ev.stopPropagation(); basculer() } })
   L.miniSuivant = el('button', { class: 'mini__bouton', 'aria-label': T('lecture.suivant'), onclick: (ev) => { ev.stopPropagation(); suivant() } }, icone('suivant'))
+  // La ligne de temps du mini-lecteur (style Verre) : sous la rangée, détachée de la pochette, tenue au doigt.
+  L.miniEcoule = el('span')
+  L.miniReste = el('span')
+  L.miniPosition = el('input', { type: 'range', min: '0', max: '1', value: '0', class: 'mini__curseur', 'aria-label': T('lecture.position') })
+  L.miniPosition.addEventListener('pointerdown', () => { tenu = 'position' })
+  L.miniPosition.addEventListener('input', () => { L.miniEcoule.textContent = duree(Number(L.miniPosition.value)) })
+  L.miniPosition.addEventListener('change', () => allerA(Number(L.miniPosition.value)))
+  L.miniTemps = el('div', { class: 'mini__temps' }, L.miniEcoule, L.miniPosition, L.miniReste)
   L.miniOuvrir = el('button', { class: 'mini__ouvrir', onclick: () => (L.rien ? ouvrirFeuille('appareils') : ouvrirLecteur()), 'aria-label': T('nav.lecture') }, L.miniImage, el('span', { class: 'mini__textes' }, L.miniTitre, L.miniOu))
-  remplir($('#mini'), L.miniOuvrir, L.miniAppareils, L.miniLire, L.miniSuivant, L.miniBarre)
+  remplir($('#mini'), L.miniOuvrir, L.miniAppareils, L.miniLire, L.miniSuivant, L.miniBarre, L.miniTemps)
   let x0 = null
-  $('#mini').addEventListener('touchstart', (ev) => { x0 = ev.touches[0].clientX }, { passive: true })
+  // Glisser sur la ligne de temps, c'est se déplacer dans le morceau : pas changer de morceau.
+  $('#mini').addEventListener('touchstart', (ev) => { x0 = ev.target.closest('.mini__temps') ? null : ev.touches[0].clientX }, { passive: true })
   $('#mini').addEventListener('touchend', (ev) => {
     if (x0 === null || L.rien) return
     const dx = ev.changedTouches[0].clientX - x0
@@ -2615,11 +2736,7 @@ function construireLecteur() {
   L.position = el('input', { type: 'range', min: '0', max: '1', value: '0', class: 'curseur', 'aria-label': T('lecture.position') })
   L.position.addEventListener('pointerdown', () => { tenu = 'position' })
   L.position.addEventListener('input', () => { L.ecoule.textContent = duree(Number(L.position.value)) })
-  L.position.addEventListener('change', () => {
-    if (ici.media) ici.media.currentTime = Number(L.position.value)
-    else commande({ action: 'seek', position: Number(L.position.value) })
-    setTimeout(() => { if (tenu === 'position') tenu = null }, 1500)
-  })
+  L.position.addEventListener('change', () => allerA(Number(L.position.value)))
   L.ecoule = el('span')
   L.reste = el('span')
   L.lire = el('button', { class: 'commande commande--grande', 'aria-label': T('lecture.pause'), onclick: basculer })
@@ -2935,7 +3052,7 @@ function majLecteur() {
   L.miniAppareils.hidden = !(peutPc || peutIci)
   if (rien) {
     L.miniTitre.textContent = T('mini.rien')
-    L.miniLire.hidden = L.miniSuivant.hidden = true
+    L.miniLire.hidden = L.miniSuivant.hidden = L.miniTemps.hidden = true
     L.miniBarre.style.width = '0'
     idAffiche = undefined
     L.miniImage.src = IMAGE_VIDE
@@ -2945,7 +3062,7 @@ function majLecteur() {
     majEnCours()
     return
   }
-  L.miniLire.hidden = L.miniSuivant.hidden = false
+  L.miniLire.hidden = L.miniSuivant.hidden = L.miniTemps.hidden = false
   // La pochette et les textes : seulement quand le morceau change.
   if (v.id !== idAffiche) {
     idAffiche = v.id
@@ -2974,11 +3091,11 @@ function majLecteur() {
   const p = Math.min(d, Math.round(v.position || 0))
   L.miniBarre.style.width = ((p / d) * 100).toFixed(1) + '%'
   if (tenu !== 'position') {
-    L.position.max = String(d)
-    L.position.value = String(p)
-    L.ecoule.textContent = duree(p)
+    L.position.max = L.miniPosition.max = String(d)
+    L.position.value = L.miniPosition.value = String(p)
+    L.ecoule.textContent = L.miniEcoule.textContent = duree(p)
   }
-  L.reste.textContent = '-' + duree(d - p)
+  L.reste.textContent = L.miniReste.textContent = '-' + duree(d - p)
   if (tenu !== 'volume' && !minuterieVolume) {
     L.volume.value = String(Math.round(v.volume ?? 100))
     dernierVolume = Number(L.volume.value)
@@ -3490,8 +3607,14 @@ const MOL = { pile: [], sel: [], suivants: [], lignes: [], cache: new Map(), cho
 const MOL_RANG = 40 // la hauteur d'une ligne de l'écran, en pixels
 const MOL_PAS_GESTE = 48 // un écran de plus (ou de moins) tous les 48 pixels glissés depuis le centre
 const navigationMolette = () => prefs.navigation === 'molette'
+/**
+ * Le style des pages (10 déc.) : Classique ou Verre — onglets et lecteur flottants, listes en cartes, une ligne de
+ * temps qu'on tient au doigt. La Molette garde en mémoire celui d'où l'on vient : ses détours et son retour le reprennent.
+ */
+const styleNormal = () => (prefs.navigation === 'verre' || (prefs.navigation === 'molette' && prefs.styleNormal === 'verre') ? 'verre' : 'classique')
 function choisirNavigation(n) {
   MOL.detour = false
+  if (n !== 'molette') prefs.styleNormal = n
   prefs.navigation = n
   garderPrefs()
   appliquerNavigation()
@@ -3501,6 +3624,7 @@ function choisirNavigation(n) {
  * restent (maquette v2 : on n'est jamais coincé), le mini-lecteur s'efface (l'écran de la molette montre ce qui joue).
  */
 function appliquerNavigation() {
+  document.documentElement.dataset.style = styleNormal()
   // Un détour par la navigation normale (Sharo, Rechercher, une page) : la molette reste le choix retenu.
   if (!navigationMolette()) MOL.detour = false
   const oui = navigationMolette() && !!capacites && !MOL.detour
@@ -6177,7 +6301,7 @@ function actionsVue(...propres) {
   if (!a || !capacites) return
   const molette = navigationMolette() && !MOL.detour
   remplir(a, ...propres,
-    el('button', { id: 'navMolette', class: 'tete__bouton', 'aria-label': T(molette ? 'molette.classique' : 'molette.passer'), title: T(molette ? 'molette.classique' : 'molette.passer'), 'aria-pressed': String(molette), onclick: () => (MOL.detour ? molRetour() : choisirNavigation(navigationMolette() ? 'classique' : 'molette')) }, icone('molette')),
+    el('button', { id: 'navMolette', class: 'tete__bouton', 'aria-label': T(molette ? 'reglages.style.' + styleNormal() : 'molette.passer'), title: T(molette ? 'reglages.style.' + styleNormal() : 'molette.passer'), 'aria-pressed': String(molette), onclick: () => (MOL.detour ? molRetour() : choisirNavigation(navigationMolette() ? styleNormal() : 'molette')) }, icone('molette')),
     el('button', { class: 'tete__bouton', 'aria-label': T('nav.reglages'), title: T('nav.reglages'), onclick: ouvrirReglages }, icone('reglages'), el('i', { id: 'pointLiaison', class: 'point-liaison', 'data-ok': String(liaisonOk) })))
 }
 /** Un onglet touché : sa vue ; en navigation Molette, le menu de la molette qui lui répond. */
